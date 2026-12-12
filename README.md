@@ -11,6 +11,19 @@ conferir, autorizar e informar o número da APAC.
    As correções ficam em `ajustes` e vencem o que vem do SISREG nas próximas leituras.
 3. **Autorizar** (médico): autoriza (número digitado ou próximo da faixa cadastrada, com dígito verificador), nega ou devolve.
 4. **Autorizadas**: imprime os laudos em PDF (formulário oficial preenchido) e baixa planilha.
+5. **Encerrar e exportar**: data de saída (último procedimento realizado, lido do SISREG) + motivo de saída, e geração do
+   arquivo texto no layout de exportação APAC/SIA (registros 01, 14, 13 e 06) por competência.
+
+## APAC sem OCI e APAC de OCI
+- **Sem OCI**: o procedimento agendado no SISREG é o principal (ex.: SADT por imagem do PATE, atributo 065, 5º dígito 7).
+- **OCI**: o principal é o código do Grupo 09 (cadastro de OCIs); os agendamentos do SISREG viram secundários, com a
+  consulta 03.01.01.007-2 (ou teleconsulta) + pelo menos um outro; dá para juntar vários agendamentos do mesmo paciente.
+
+## Regras conferidas (LERNOTAS APAC até 04.04 e Manual PMAE)
+5º dígito por tipo (7 = PMAE/PATE; 0 recusado), CPF obrigatório (atributo 058, exceto indígena; nunca CPF e CNS juntos),
+raça/cor 99 recusada, validade a partir do 1º procedimento com 3 competências (atributo 054 excluído em 04/2026),
+data de autorização ≤ início da validade, solicitação ≤ início, autorização ≥ solicitação, CNS do solicitante ≠ autorizador,
+motivos de saída 1.1/1.2/1.4/1.5/4.x, caráter 01 eletivo, APAC única (tipo 3), sexo I aceito.
 
 Agendamento cancelado no SISREG: a APAC não decidida vira "cancelada"; a já autorizada fica marcada "cancelado no SISREG".
 

@@ -1,5 +1,5 @@
 // Leitura dos agendamentos no SISREG (API Elasticsearch do Ministério da Saúde)
-import { semAcento, type DadosSisreg } from "../shared/laudo";
+import { semAcento, type DadosSisreg, type ProcSisreg } from "../shared/laudo";
 
 const BASE = "https://sisreg-es.saude.gov.br";
 const INDICE = "marcacao-ambulatorial-ms-tres-lagoas";
@@ -16,6 +16,7 @@ const CAMPOS = [
   "nome_medico_solicitante", "numero_crm", "cpf_profissional_solicitante",
   "codigo_cid_solicitado", "descricao_cid_solicitado", "codigo_cid_agendado", "descricao_cid_agendado",
   "codigo_sigtap_procedimento", "descricao_sigtap_procedimento", "codigo_interno_procedimento", "descricao_interna_procedimento",
+  "marcacao_executada", "st_falta_registrada", "data_confirmacao", "codigo_marcacao",
   "laudo",
 ];
 
@@ -117,12 +118,17 @@ export function agrupar(docs: Record<string, unknown>[], MUNICIPIOS: Record<stri
       vazio(s.complemento_paciente_residencia),
       vazio(s.bairro_paciente_residencia),
     ].filter(Boolean).join(", ");
-    const procs = new Map<string, { sigtap: string; nome: string | null; interno: string | null; nome_interno: string | null }>();
-    for (const d of ativas.length ? ativas : lista) {
+    const procs = new Map<string, ProcSisreg>();
+    const ordem = [...lista].sort((a, b) => Number(!!vazio(a.data_cancelamento)) - Number(!!vazio(b.data_cancelamento)));
+    for (const d of ordem) {
       const cod = t(d.codigo_sigtap_procedimento).replace(/\D/g, "");
-      if (cod && !procs.has(cod)) procs.set(cod, {
+      if (!cod || procs.has(cod)) continue;
+      const cancelado = !!vazio(d.data_cancelamento) || /CANCEL/i.test(t(d.status_solicitacao));
+      procs.set(cod, {
         sigtap: cod, nome: vazio(d.descricao_sigtap_procedimento),
         interno: vazio(d.codigo_interno_procedimento), nome_interno: vazio(d.descricao_interna_procedimento),
+        data: dia(d.data_marcacao), executado: t(d.marcacao_executada) === "1", falta: t(d.st_falta_registrada) === "1",
+        cancelado, profissional: vazio(d.nome_profissional_executante),
       });
     }
     out.push({
@@ -142,6 +148,9 @@ export function agrupar(docs: Record<string, unknown>[], MUNICIPIOS: Record<stri
         nascimento: dia(s.dt_nascimento_usuario), sexo: vazio(s.sexo_usuario), mae: vazio(s.no_mae_usuario),
         telefone: vazio(s.telefone), endereco: endereco || null, municipio, uf,
         cep: vazio(s.cep_paciente_residencia), ibge: ibgeDe(MUNICIPIOS, municipio, uf),
+        tipo_logradouro: vazio(s.tipo_logradouro_paciente_residencia), logradouro: vazio(s.endereco_paciente_residencia),
+        numero: vazio(s.numero_paciente_residencia), complemento: vazio(s.complemento_paciente_residencia),
+        bairro: vazio(s.bairro_paciente_residencia),
       },
       medico: { nome: vazio(s.nome_medico_solicitante), crm: vazio(s.numero_crm), cpf: vazio(s.cpf_profissional_solicitante) },
       cid: {

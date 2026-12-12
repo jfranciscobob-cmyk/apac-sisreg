@@ -1,23 +1,34 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, ErroApi, type Apac, type Cadastros, type Usuario } from "./api";
-import { laudoFinal, pendencias, dataBR, conferirNumeroApac, type Laudo } from "../shared/laudo";
+import { laudoFinal, pendencias, dataBR, conferirNumeroApac, exigeCpf, quintoDigitoExigido, datasProcedimentos, documentoPaciente, type Laudo, type Contexto } from "../shared/laudo";
 import { abrirPdf, gerarLaudos } from "./pdf";
 import { Configuracoes, MinhaConta } from "./Configuracoes";
 import { EditorApac } from "./EditorApac";
+import { Faturamento } from "./Faturamento";
 
 type Ctx = { eu: Usuario; cad: Cadastros; recarregarCad: () => Promise<void>; aviso: (t: string, erro?: boolean) => void };
 export const AppCtx = createContext<Ctx>(null as unknown as Ctx);
 export const useApp = () => useContext(AppCtx);
 
+export function ctxDe(a: Pick<Apac, "tipo" | "oci_codigo" | "extras">, cad: Cadastros): Contexto {
+  return { procs: cad.procedimentos, profs: cad.profissionais, ocis: cad.ocis, racaPadrao: String(cad.configuracao.raca_padrao ?? ""),
+    tipo: a.tipo, oci_codigo: a.oci_codigo, extras: a.extras ?? [] };
+}
 export function laudoDe(a: Apac, cad: Cadastros): Laudo {
-  return laudoFinal(a.sisreg, a.ajustes, cad.procedimentos, cad.profissionais, String(cad.configuracao.raca_padrao ?? "99"));
+  return laudoFinal(a.sisreg, a.ajustes, ctxDe(a, cad));
+}
+export function pendenciasDe(a: Apac, l: Laudo, cad: Cadastros) { return pendencias(l, ctxDe(a, cad)); }
+export function cpfObrigatorioDe(a: Apac, l: Laudo, cad: Cadastros) { return exigeCpf(a.tipo, l.proc_codigo, cad.procedimentos); }
+export function datasDe(a: Apac) {
+  const proprios = a.execucao ?? a.sisreg.procedimentos ?? [];
+  return datasProcedimentos([...proprios, ...(a.extras ?? []).flatMap((x) => x.procedimentos ?? [])], a.data_marcacao);
 }
 
 export async function imprimir(lista: Apac[], cad: Cadastros, aviso: Ctx["aviso"]) {
   if (!lista.length) return;
   try {
     const bytes = await gerarLaudos(lista.map((a) => ({
-      laudo: laudoDe(a, cad), codigo: a.codigo_solicitacao,
+      laudo: laudoDe(a, cad), codigo: a.codigo_solicitacao, cpf: cpfObrigatorioDe(a, laudoDe(a, cad), cad),
       aut: a.status === "autorizada" ? a : null,
     })));
     await abrirPdf(bytes, lista.length === 1 ? `APAC-${lista[0]!.numero_apac ?? lista[0]!.codigo_solicitacao}.pdf` : "laudos-apac.pdf");
@@ -96,7 +107,7 @@ export function TrocarSenha({ pronto, obrigatoria }: { pronto: () => void; obrig
 }
 
 // ------------------------------------------------------------
-type Aba = "revisar" | "autorizar" | "autorizadas" | "todas" | "config" | "conta";
+type Aba = "revisar" | "autorizar" | "autorizadas" | "faturamento" | "todas" | "config" | "conta";
 
 function Principal({ eu, sair, recarregarEu }: { eu: Usuario; sair: () => void; recarregarEu: () => Promise<void> }) {
   const [cad, setCad] = useState<Cadastros | null>(null);
@@ -105,7 +116,9 @@ function Principal({ eu, sair, recarregarEu }: { eu: Usuario; sair: () => void; 
     const a: { id: Aba; nome: string }[] = [];
     if (eu.papel !== "medico") a.push({ id: "revisar", nome: "1. Revisar" });
     if (eu.papel !== "operador") a.push({ id: "autorizar", nome: "2. Autorizar" });
-    a.push({ id: "autorizadas", nome: "3. Autorizadas" }, { id: "todas", nome: "Buscar" }, { id: "config", nome: "Cadastros" }, { id: "conta", nome: "Minha conta" });
+    a.push({ id: "autorizadas", nome: "3. Autorizadas" });
+    if (eu.papel !== "medico") a.push({ id: "faturamento", nome: "4. Encerrar e exportar" });
+    a.push({ id: "todas", nome: "Buscar" }, { id: "config", nome: "Cadastros" }, { id: "conta", nome: "Minha conta" });
     return a;
   }, [eu.papel]);
   const [aba, setAba] = useState<Aba>(abas[0]!.id);
@@ -126,6 +139,7 @@ function Principal({ eu, sair, recarregarEu }: { eu: Usuario; sair: () => void; 
         {aba === "revisar" && <Lista modo="revisar" />}
         {aba === "autorizar" && <Lista modo="autorizar" />}
         {aba === "autorizadas" && <Lista modo="autorizadas" />}
+        {aba === "faturamento" && <Faturamento />}
         {aba === "todas" && <Lista modo="todas" />}
         {aba === "config" && <Configuracoes />}
         {aba === "conta" && <MinhaConta recarregarEu={recarregarEu} />}
@@ -135,7 +149,7 @@ function Principal({ eu, sair, recarregarEu }: { eu: Usuario; sair: () => void; 
 }
 
 // ------------------------------------------------------------
-const STATUS_NOME: Record<string, string> = { a_revisar: "A revisar", pronta: "Pronta p/ autorizar", autorizada: "Autorizada", negada: "Negada", cancelada: "Cancelada" };
+export const STATUS_NOME: Record<string, string> = { a_revisar: "A revisar", pronta: "Pronta p/ autorizar", autorizada: "Autorizada", negada: "Negada", cancelada: "Cancelada", agrupada: "Juntada em OCI" };
 
 function UltimaBusca() {
   const { cad, eu, aviso, recarregarCad } = useApp();
@@ -191,7 +205,7 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
   useEffect(() => { const t = setTimeout(carregar, busca ? 400 : 0); return () => clearTimeout(t); }, [carregar, busca]);
   useEffect(() => { const f = () => carregar(); window.addEventListener("apac-recarregar", f); return () => window.removeEventListener("apac-recarregar", f); }, [carregar]);
 
-  const comLaudo = useMemo(() => itens.map((a) => { const l = laudoDe(a, cad); return { a, l, p: pendencias(l) }; }), [itens, cad]);
+  const comLaudo = useMemo(() => itens.map((a) => { const l = laudoDe(a, cad); return { a, l, p: pendenciasDe(a, l, cad) }; }), [itens, cad]);
   const visiveis = comLaudo.filter((x) => filtro === "todas" ? true : filtro === "pendencia" ? x.p.some((p) => p.grave) : !x.p.some((p) => p.grave));
   const n = (s: string) => contagem.find((c) => c.status === s)?.n ?? 0;
   const selecionadas = visiveis.filter((x) => sel.has(x.a.id));
@@ -202,7 +216,8 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
       <UltimaBusca />
       <div className="resumo">
         <span>A revisar <b>{n("a_revisar")}</b></span><span>Prontas p/ autorizar <b>{n("pronta")}</b></span>
-        <span>Autorizadas <b>{n("autorizada")}</b></span><span>Negadas <b>{n("negada")}</b></span><span>Canceladas no SISREG <b>{n("cancelada")}</b></span>
+        <span>Autorizadas <b>{n("autorizada")}</b></span><span>Negadas <b>{n("negada")}</b></span><span>Canceladas <b>{n("cancelada")}</b></span>
+        <span>Juntadas em OCI <b>{n("agrupada")}</b></span>
       </div>
       <div className="barra">
         <h2>{({ revisar: "Revisar laudos gerados do SISREG", autorizar: "Laudos prontos para o médico autorizar", autorizadas: "APACs autorizadas", todas: "Buscar em todas as APACs" })[modo]}</h2>
@@ -241,8 +256,8 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
                 <tr key={a.id} className={a.cancelada_sisreg ? "cancelada" : ""}>
                   <td><input type="checkbox" checked={sel.has(a.id)} onChange={() => { const s = new Set(sel); s.has(a.id) ? s.delete(a.id) : s.add(a.id); setSel(s); }} /></td>
                   <td>{dataBR(a.data_marcacao)}{a.sisreg.hora_marcacao ? <div className="mudo">{a.sisreg.hora_marcacao}</div> : null}</td>
-                  <td><button className="link forte" onClick={() => setAberta(a.id)}>{l.paciente_nome || "(sem nome)"}</button><div className="mudo">CNS {l.paciente_documento}</div></td>
-                  <td>{l.proc_codigo}<div className="mudo">{l.proc_nome}{l.secundarios.length ? ` + ${l.secundarios.length}` : ""}</div></td>
+                  <td><button className="link forte" onClick={() => setAberta(a.id)}>{l.paciente_nome || "(sem nome)"}</button><div className="mudo">{(() => { const d = documentoPaciente(l, cpfObrigatorioDe(a, l, cad)); return `${d.tipo.toUpperCase()} ${d.numero || "—"}`; })()}</div></td>
+                  <td>{a.tipo === "oci" ? <span className="selo-oci">OCI</span> : null}{l.proc_codigo || "—"}<div className="mudo">{l.proc_nome || (a.tipo === "oci" ? "escolha a OCI" : "")}{l.secundarios.length ? ` + ${l.secundarios.length} secundário(s)` : ""}</div></td>
                   <td>{l.executante_nome}</td>
                   <td>{a.codigo_solicitacao}</td>
                   {modo === "autorizadas" || modo === "todas" ? <td>{a.numero_apac ?? "—"}</td> : null}
@@ -266,10 +281,10 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
 }
 
 function baixarPlanilha(linhas: { a: Apac; l: Laudo }[]) {
-  const cab = ["numero_apac", "data_autorizacao", "validade_inicio", "validade_fim", "codigo_sisreg", "data_agendamento", "paciente", "cns", "procedimento", "nome_procedimento", "cid", "executante", "cnes_executante", "autorizador"];
+  const cab = ["numero_apac", "data_autorizacao", "validade_inicio", "validade_fim", "codigo_sisreg", "data_agendamento", "paciente", "cpf_ou_cns", "procedimento", "nome_procedimento", "cid", "executante", "cnes_executante", "autorizador"];
   const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const corpo = linhas.map(({ a, l }) => [a.numero_apac, dataBR(a.data_autorizacao), dataBR(a.validade_inicio), dataBR(a.validade_fim), a.codigo_solicitacao,
-    dataBR(a.data_marcacao), l.paciente_nome, l.paciente_documento, l.proc_codigo, l.proc_nome, l.cid_principal, l.executante_nome, l.executante_cnes, a.autorizador_nome].map(esc).join(";"));
+    dataBR(a.data_marcacao), l.paciente_nome, l.paciente_cpf || l.paciente_cns, l.proc_codigo, l.proc_nome, l.cid_principal, l.executante_nome, l.executante_cnes, a.autorizador_nome].map(esc).join(";"));
   const blob = new Blob(["﻿" + [cab.join(";"), ...corpo].join("\r\n")], { type: "text/csv;charset=utf-8" });
   const u = URL.createObjectURL(blob); const x = document.createElement("a"); x.href = u; x.download = "apacs-autorizadas.csv"; x.click();
 }
@@ -279,38 +294,54 @@ export function AutorizarLote({ itens, fechar }: { itens: Apac[]; fechar: (mudou
   const { cad, eu, aviso } = useApp();
   const hoje = new Date(Date.now() - 4 * 3600_000).toISOString().slice(0, 10);
   const [data, setData] = useState(hoje);
-  const [ini, setIni] = useState(hoje);
-  const [fim, setFim] = useState("");
+  const [iniFixo, setIniFixo] = useState("");
   const [numeros, setNumeros] = useState<Record<number, string>>({});
   const [ocup, setOcup] = useState(false);
   const [erros, setErros] = useState<{ id: number; erro: string }[]>([]);
-  const faixa = cad.faixas.find((f) => f.ativa && Number(f.restantes) > 0);
+  const uf = String(cad.configuracao.uf ?? "50");
+  const linhas = itens.map((a) => {
+    const l = laudoDe(a, cad);
+    const quinto = quintoDigitoExigido(a.tipo, l.proc_codigo, cad.procedimentos);
+    const ini = iniFixo || datasDe(a).primeiro || data;
+    const faixa = cad.faixas.find((f) => f.ativa && Number(f.restantes) > 0 && (!quinto || String(f.proximo).padStart(12, "0")[4] === quinto));
+    return { a, l, quinto, ini, faixa };
+  });
   return (
-    <div className="modal-fundo"><div className="modal">
+    <div className="modal-fundo"><div className="modal largo">
       <h2>Autorizar {itens.length} APAC(s)</h2>
       {!eu.cns && <div className="erro">Cadastre o seu CNS em "Minha conta" antes de autorizar.</div>}
-      <p className="mudo">Deixe o número em branco para usar o próximo da faixa {faixa ? `"${faixa.descricao}" (${faixa.restantes} livres)` : "— nenhuma faixa com números livres: digite os números"}.</p>
+      <p className="mudo">O início da validade é a <b>data do 1º procedimento</b> de cada APAC e o fim fica {String(cad.configuracao.validade_meses ?? 3)} competências depois.
+        A data da autorização não pode ser depois do início da validade. Número em branco = próximo da faixa cadastrada (com o 5º dígito certo).</p>
       <div className="linha3">
-        <label>Data da autorização<input type="date" value={data} onChange={(e) => { setData(e.target.value); setIni(e.target.value); }} /></label>
-        <label>Validade: início<input type="date" value={ini} onChange={(e) => setIni(e.target.value)} /></label>
-        <label>Validade: fim (vazio = padrão de {String(cad.configuracao.validade_meses ?? 3)} competências)<input type="date" value={fim} onChange={(e) => setFim(e.target.value)} /></label>
+        <label>Data da autorização<input type="date" value={data} onChange={(e) => setData(e.target.value)} /></label>
+        <label>Início da validade (opcional: mesma data para todas)<input type="date" value={iniFixo} onChange={(e) => setIniFixo(e.target.value)} /></label>
       </div>
-      <table><thead><tr><th>Paciente</th><th>Procedimento</th><th>Nº da APAC</th></tr></thead><tbody>
-        {itens.map((a) => { const l = laudoDe(a, cad); const e = erros.find((x) => x.id === a.id); return (
-          <tr key={a.id}><td>{l.paciente_nome}{e && <div className="txt-erro">{e.erro}</div>}</td><td>{l.proc_codigo} {l.proc_nome}</td>
-            <td><input placeholder={faixa ? "próximo da faixa" : "13 dígitos"} value={numeros[a.id] ?? ""} onChange={(ev) => setNumeros({ ...numeros, [a.id]: ev.target.value.replace(/\D/g, "").slice(0, 13) })} />
-              {numeros[a.id] && <div className={conferirNumeroApac(numeros[a.id]!) ? "txt-erro" : "txt-ok"}>{conferirNumeroApac(numeros[a.id]!) ?? "dígito verificador confere"}</div>}</td></tr>); })}
-      </tbody></table>
+      <div className="tabela-rola"><table><thead><tr><th>Paciente</th><th>Procedimento</th><th>Início da validade</th><th>Nº da APAC</th></tr></thead><tbody>
+        {linhas.map(({ a, l, quinto, ini, faixa }) => {
+          const e = erros.find((x) => x.id === a.id);
+          const num = numeros[a.id] ?? "";
+          const conf = num ? conferirNumeroApac(num, { uf, quinto, ano: ini.slice(0, 4) }) : {};
+          return (
+            <tr key={a.id}><td>{l.paciente_nome}{e && <div className="txt-erro">{e.erro}</div>}</td>
+              <td>{a.tipo === "oci" ? <span className="selo-oci">OCI</span> : null}{l.proc_codigo} {l.proc_nome}{quinto ? <div className="mudo">5º dígito exigido: {quinto}</div> : null}</td>
+              <td>{dataBR(ini)}{data > ini ? <div className="txt-erro">autorização depois do início</div> : null}</td>
+              <td><input placeholder={faixa ? `próximo da faixa (${faixa.restantes} livres)` : "13 dígitos"} value={num}
+                  onChange={(ev) => setNumeros({ ...numeros, [a.id]: ev.target.value.replace(/\D/g, "").slice(0, 13) })} />
+                {num && <div className={conf.erro ? "txt-erro" : conf.aviso ? "txt-alerta" : "txt-ok"}>{conf.erro ?? conf.aviso ?? "número confere"}</div>}
+                {!num && !faixa && <div className="txt-erro">sem faixa{quinto ? ` com 5º dígito ${quinto}` : ""}: digite</div>}</td></tr>);
+        })}
+      </tbody></table></div>
       <div className="acoes">
         <button onClick={() => fechar(false)}>Voltar</button>
         <button className="primario" disabled={ocup || !eu.cns} onClick={async () => {
           setOcup(true);
           try {
-            const r = await api<{ feitas: { id: number; numero: string }[]; erros: { id: number; erro: string }[] }>("apac-autorizar", {
-              itens: itens.map((a) => ({ id: a.id, numero: numeros[a.id] || undefined })), data_autorizacao: data, validade_inicio: ini, validade_fim: fim || undefined,
+            const r = await api<{ feitas: { id: number; numero: string; aviso?: string }[]; erros: { id: number; erro: string }[] }>("apac-autorizar", {
+              itens: itens.map((a) => ({ id: a.id, numero: numeros[a.id] || undefined })), data_autorizacao: data, validade_inicio: iniFixo || undefined,
             });
             setErros(r.erros);
-            aviso(`${r.feitas.length} autorizada(s)${r.erros.length ? ` · ${r.erros.length} com erro` : ""}.`, r.erros.length > 0);
+            const avisos = r.feitas.filter((f) => f.aviso).length;
+            aviso(`${r.feitas.length} autorizada(s)${r.erros.length ? ` · ${r.erros.length} com erro (veja na lista)` : ""}${avisos ? ` · ${avisos} com aviso no número` : ""}.`, r.erros.length > 0);
             if (!r.erros.length) fechar(true);
           } catch (e) { aviso((e as Error).message, true); }
           setOcup(false);

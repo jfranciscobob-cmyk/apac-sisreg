@@ -5,7 +5,9 @@ import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { buscarAgendamentos } from "./sisreg";
-import { numeroComDv, conferirNumeroApac, validadePadrao, semAcento } from "../shared/laudo";
+import { numeroComDv, conferirNumeroApac, validadePadrao, semAcento, laudoFinal, pendencias, pendenciasExportacao,
+  quintoDigitoExigido, exigeCpf, datasProcedimentos, MOTIVOS_SAIDA, type Contexto, type DadosSisreg, type ProcSisreg } from "../shared/laudo";
+import { arquivoApac, type ApacExport } from "./exportacao";
 
 type Req = IncomingMessage & { body?: unknown; query?: Record<string, string | string[]> };
 type Usuario = { id: number; email: string; nome: string; papel: "admin" | "operador" | "medico"; cns: string | null; conselho: string | null; trocar_senha: boolean };
@@ -126,7 +128,8 @@ async function sincronizar(origem: string, usuarioId: number | null) {
             AS t(codigo text, dados jsonb, cancelada boolean, nome text, cns text, proc text, data date, exec text, situacao text))
           UPDATE apacs a SET sisreg = x.dados, paciente_nome = x.nome, paciente_cns = x.cns, procedimento = x.proc, data_marcacao = x.data,
               executante = x.exec, situacao_sisreg = x.situacao, cancelada_sisreg = x.cancelada, sisreg_lido_em = now(), atualizado_em = now(),
-              status = CASE WHEN x.cancelada THEN 'cancelada' WHEN a.status = 'cancelada' AND a.cancelada_sisreg THEN 'a_revisar' ELSE a.status END
+              status = CASE WHEN a.status = 'agrupada' THEN a.status WHEN x.cancelada THEN 'cancelada'
+                            WHEN a.status = 'cancelada' AND a.cancelada_sisreg THEN 'a_revisar' ELSE a.status END
           FROM x WHERE a.codigo_solicitacao = x.codigo AND a.status NOT IN ('autorizada','negada') AND a.sisreg IS DISTINCT FROM x.dados
           RETURNING a.id, (x.cancelada AND NOT old.cancelada_sisreg) AS cancelou`;
       atualizadas += u.length;
@@ -137,6 +140,10 @@ async function sincronizar(origem: string, usuarioId: number | null) {
           FROM x WHERE a.codigo_solicitacao = x.codigo AND x.cancelada AND NOT a.cancelada_sisreg AND a.status IN ('autorizada','negada')
           RETURNING a.id`;
       canceladas += novasCanc.length + d.length;
+      // 4) execução (realizado/falta) de todos, inclusive das já autorizadas — usada no encerramento
+      await sql`WITH x AS (SELECT * FROM jsonb_to_recordset(${lote}::jsonb) AS t(codigo text, dados jsonb))
+          UPDATE apacs a SET execucao = x.dados->'procedimentos'
+          FROM x WHERE a.codigo_solicitacao = x.codigo AND a.execucao IS DISTINCT FROM x.dados->'procedimentos'`;
       if (novasCanc.length) await sql`INSERT INTO eventos (apac_id, acao) SELECT unnest(${novasCanc}::bigint[]), 'cancelada_no_sisreg'`;
       if (d.length) await sql`INSERT INTO eventos (apac_id, acao) SELECT unnest(${d.map((r) => (r as { id: number }).id)}::bigint[]), 'cancelada_no_sisreg_apos_autorizacao'`;
     }
@@ -148,8 +155,37 @@ async function sincronizar(origem: string, usuarioId: number | null) {
   }
 }
 
+// ---------------- contexto das regras ----------------
+type Cfg = Record<string, unknown>;
+async function contexto(): Promise<{ ctx: Omit<Contexto, "tipo" | "oci_codigo" | "extras">; cfg: Cfg }> {
+  const [procs, profs, ocis, cfgL] = await Promise.all([
+    sql`SELECT * FROM procedimentos_apac`, sql`SELECT * FROM profissionais`, sql`SELECT * FROM ocis`, sql`SELECT chave, valor FROM configuracao`,
+  ]);
+  const cfg = Object.fromEntries(cfgL.map((c) => [(c as { chave: string }).chave, (c as { valor: unknown }).valor]));
+  return { ctx: { procs: procs as never, profs: profs as never, ocis: ocis as never, racaPadrao: String(cfg.raca_padrao ?? "") }, cfg };
+}
+type LinhaApac = {
+  id: number; status: string; tipo: "simples" | "oci"; oci_codigo: string | null; sisreg: DadosSisreg; ajustes: Record<string, unknown>;
+  extras: DadosSisreg[]; execucao: ProcSisreg[] | null; data_marcacao: string | null; numero_apac: string | null;
+  validade_inicio: string | null; validade_fim: string | null; data_autorizacao: string | null; data_saida: string | null; motivo_saida: string | null;
+  autorizador_nome: string | null; autorizador_cns: string | null; orgao_emissor: string | null; paciente_nome: string | null;
+  exportacao_id: number | null; cancelada_sisreg: boolean;
+};
+function laudoDa(a: LinhaApac, base: Omit<Contexto, "tipo" | "oci_codigo" | "extras">) {
+  const ctx: Contexto = { ...base, tipo: a.tipo, oci_codigo: a.oci_codigo, extras: a.extras ?? [] };
+  return { laudo: laudoFinal(a.sisreg, a.ajustes as never, ctx), ctx };
+}
+/** procedimentos com execução mais recente (coluna execucao vale também para as já autorizadas) */
+function procsExecucao(a: LinhaApac): ProcSisreg[] {
+  const proprios = a.execucao ?? a.sisreg.procedimentos ?? [];
+  return [...proprios, ...(a.extras ?? []).flatMap((x) => x.procedimentos ?? [])];
+}
+const isoDia = (v: unknown) => (v ? new Date(v as string).toISOString().slice(0, 10) : null);
+
 // ---------------- rotas ----------------
-const LIST_COLS = `id, codigo_solicitacao, status, sisreg, ajustes, paciente_nome, procedimento, data_marcacao, executante, situacao_sisreg,
+const LIST_COLS = `id, codigo_solicitacao, tipo, oci_codigo, agrupadas, agrupada_em, execucao, data_saida, motivo_saida, encerrada_em,
+  competencia, exportacao_id,
+  (SELECT coalesce(jsonb_agg(b.sisreg), '[]'::jsonb) FROM apacs b WHERE b.codigo_solicitacao = ANY(apacs.agrupadas)) AS extras, status, sisreg, ajustes, paciente_nome, procedimento, data_marcacao, executante, situacao_sisreg,
   cancelada_sisreg, numero_apac, autorizador_nome, autorizador_cns, orgao_emissor, data_autorizacao, validade_inicio, validade_fim,
   motivo_negativa, atualizado_em, sisreg_lido_em`;
 
@@ -237,13 +273,14 @@ async function rota(r: string, req: Req, res: ServerResponse) {
   if (r === "cadastros") {
     const eu = exigir(u);
     const procedimentos = await sql`SELECT * FROM procedimentos_apac ORDER BY sigtap`;
+    const ocis = await sql`SELECT * FROM ocis ORDER BY codigo`;
     const profissionais = await sql`SELECT * FROM profissionais ORDER BY nome`;
     const cfg = await sql`SELECT chave, valor FROM configuracao`;
     const faixas = await sql`SELECT *, (fim - proximo + 1) AS restantes FROM faixas_apac ORDER BY id DESC`;
     const buscas = await sql`SELECT b.*, u.nome FROM buscas_sisreg b LEFT JOIN usuarios u ON u.id = b.usuario_id ORDER BY b.id DESC LIMIT 15`;
     const [modelo] = await sql`SELECT enviado_em FROM arquivos WHERE nome = 'laudo-apac'`;
     const usuarios = eu.papel === "admin" ? await sql`SELECT id, email, nome, papel, cns, conselho, ativo, trocar_senha, ultimo_login FROM usuarios ORDER BY nome` : [];
-    return enviar(res, 200, { procedimentos, profissionais, configuracao: Object.fromEntries(cfg.map((c) => [(c as { chave: string }).chave, (c as { valor: unknown }).valor])), faixas, buscas, usuarios, modelo_em: (modelo as { enviado_em: string } | undefined)?.enviado_em ?? null });
+    return enviar(res, 200, { procedimentos, profissionais, configuracao: Object.fromEntries(cfg.map((c) => [(c as { chave: string }).chave, (c as { valor: unknown }).valor])), faixas, buscas, usuarios, ocis, modelo_em: (modelo as { enviado_em: string } | undefined)?.enviado_em ?? null });
   }
 
   // --- modelo oficial do laudo (PDF em branco, enviado uma vez pelo administrador) ---
@@ -297,38 +334,218 @@ async function rota(r: string, req: Req, res: ServerResponse) {
     if (!eu.cns || eu.cns.replace(/\D/g, "").length !== 15) throw new Erro(400, "Cadastre o seu CNS (15 dígitos) em Minha conta antes de autorizar.");
     const itens = (corpo.itens as { id: number; numero?: string }[]) ?? [];
     const dataAut = String(corpo.data_autorizacao || hojeMS());
-    const [vm] = await sql`SELECT valor FROM configuracao WHERE chave = 'validade_meses'`;
-    const meses = Number((vm as { valor: number } | undefined)?.valor ?? 3);
-    const ini = String(corpo.validade_inicio || dataAut);
-    const fim = String(corpo.validade_fim || validadePadrao(ini, meses));
-    const [oe] = await sql`SELECT valor FROM configuracao WHERE chave = 'orgao_emissor'`;
-    const orgao = String(corpo.orgao_emissor || (oe as { valor: string } | undefined)?.valor || "");
-    const feitas: { id: number; numero: string }[] = []; const erros: { id: number; erro: string }[] = [];
+    const { ctx: base, cfg } = await contexto();
+    const meses = Number(cfg.validade_meses ?? 3);
+    const uf = String(cfg.uf ?? "50");
+    const orgao = String(corpo.orgao_emissor || cfg.orgao_emissor || "");
+    const feitas: { id: number; numero: string; aviso?: string }[] = []; const erros: { id: number; erro: string }[] = [];
     for (const it of itens) {
       try {
-        const [a] = await sql`SELECT status, cancelada_sisreg FROM apacs WHERE id = ${Number(it.id)}`;
+        const [a] = await sql.query(`SELECT ${LIST_COLS} FROM apacs WHERE id = $1`, [Number(it.id)]) as unknown as LinhaApac[];
         if (!a) throw new Error("não encontrada");
-        if ((a as { status: string }).status !== "pronta") throw new Error("não está pronta para autorização");
+        if (a.status !== "pronta") throw new Error("não está pronta para autorização");
+        const { laudo, ctx } = laudoDa(a, base);
+        const graves = pendencias(laudo, ctx).filter((p) => p.grave);
+        if (graves.length) throw new Error("laudo com pendência: " + graves.map((p) => p.rotulo).join("; "));
+        if (laudo.solicitante_cns.replace(/\D/g, "") === eu.cns.replace(/\D/g, "")) throw new Error("o CNS do médico solicitante não pode ser igual ao do autorizador");
+        const datas = datasProcedimentos(procsExecucao(a), a.data_marcacao ? isoDia(a.data_marcacao) : null);
+        const ini = String(corpo.validade_inicio || datas.primeiro || dataAut);
+        const fimV = String(corpo.validade_fim || validadePadrao(ini, meses));
+        if (dataAut > ini) throw new Error(`a data da autorização (${dataAut.split("-").reverse().join("/")}) não pode ser depois do início da validade (${ini.split("-").reverse().join("/")}, data do 1º procedimento)`);
+        if (laudo.data_solicitacao && laudo.data_solicitacao > ini) throw new Error("a data da solicitação não pode ser depois do início da validade");
+        if (laudo.data_solicitacao && dataAut < laudo.data_solicitacao) throw new Error("a data da autorização não pode ser antes da data da solicitação");
+        if (fimV < ini) throw new Error("fim da validade antes do início");
+        const quinto = quintoDigitoExigido(a.tipo, laudo.proc_codigo, base.procs);
         let numero = String(it.numero ?? "").replace(/\D/g, "");
         if (!numero) {
-          const [f] = await sql`UPDATE faixas_apac SET proximo = proximo + 1
-            WHERE id = (SELECT id FROM faixas_apac WHERE ativa AND proximo <= fim ORDER BY id LIMIT 1) RETURNING proximo - 1 AS n`;
-          if (!f) throw new Error("informe o número da APAC (não há faixa de numeração com números livres)");
+          const faixas = await sql`SELECT id, proximo, fim FROM faixas_apac WHERE ativa AND proximo <= fim ORDER BY id`;
+          const faixa = (faixas as { id: number; proximo: string }[]).find((f) => !quinto || String(f.proximo).padStart(12, "0")[4] === quinto);
+          if (!faixa) throw new Error(quinto ? `informe o número (não há faixa com 5º dígito ${quinto} e números livres)` : "informe o número da APAC (não há faixa com números livres)");
+          const [f] = await sql`UPDATE faixas_apac SET proximo = proximo + 1 WHERE id = ${faixa.id} AND proximo <= fim RETURNING proximo - 1 AS n`;
+          if (!f) throw new Error("faixa esgotada, tente de novo");
           numero = numeroComDv(String((f as { n: string }).n));
-        } else {
-          const aviso = conferirNumeroApac(numero);
-          if (aviso && numero.length !== 13) throw new Error(aviso);
         }
+        const conf = conferirNumeroApac(numero, { uf, quinto, ano: ini.slice(0, 4) });
+        if (conf.erro) throw new Error(conf.erro);
         const [dup] = await sql`SELECT id FROM apacs WHERE numero_apac = ${numero}`;
         if (dup) throw new Error(`número ${numero} já usado em outra APAC`);
         await sql`UPDATE apacs SET status = 'autorizada', numero_apac = ${numero}, autorizador_id = ${eu.id}, autorizador_nome = ${eu.nome},
-            autorizador_cns = ${eu.cns}, orgao_emissor = ${orgao}, data_autorizacao = ${dataAut}, validade_inicio = ${ini}, validade_fim = ${fim},
+            autorizador_cns = ${eu.cns}, orgao_emissor = ${orgao}, data_autorizacao = ${dataAut}, validade_inicio = ${ini}, validade_fim = ${fimV},
             motivo_negativa = null, atualizado_em = now() WHERE id = ${Number(it.id)}`;
-        await evento(Number(it.id), eu.id, "autorizada", { numero, dv_confere: !conferirNumeroApac(numero) });
-        feitas.push({ id: Number(it.id), numero });
+        await evento(Number(it.id), eu.id, "autorizada", { numero, aviso: conf.aviso ?? null, validade: [ini, fimV] });
+        feitas.push({ id: Number(it.id), numero, aviso: conf.aviso });
       } catch (e) { erros.push({ id: Number(it.id), erro: (e as Error).message }); }
     }
     return enviar(res, 200, { feitas, erros });
+  }
+  if (r === "apac-tipo") {
+    const eu = exigir(u, "operador");
+    const id = Number(corpo.id), tipo = String(corpo.tipo);
+    if (!["simples", "oci"].includes(tipo)) throw new Erro(400, "Tipo inválido.");
+    const oci = tipo === "oci" ? String(corpo.oci_codigo ?? "") : null;
+    if (oci) { const [o] = await sql`SELECT codigo FROM ocis WHERE codigo = ${oci} AND ativo`; if (!o) throw new Erro(400, "OCI não cadastrada ou inativa."); }
+    const [a] = await sql`SELECT status, agrupadas FROM apacs WHERE id = ${id}`;
+    if (!a || !["a_revisar", "pronta"].includes((a as { status: string }).status)) throw new Erro(409, "Só dá para mudar o tipo antes da autorização.");
+    if (tipo === "simples" && ((a as { agrupadas: string[] }).agrupadas ?? []).length) throw new Erro(409, "Separe os agendamentos juntados antes de voltar para APAC sem OCI.");
+    // muda o principal: descarta correções feitas no procedimento
+    await sql`UPDATE apacs SET tipo = ${tipo}, oci_codigo = ${oci}, status = 'a_revisar', atualizado_em = now(),
+        ajustes = ajustes - 'proc_codigo' - 'proc_nome' - 'proc_qtd' - 'secundarios' - 'servico' - 'classificacao' - 'cbo_principal'
+      WHERE id = ${id}`;
+    await evento(id, eu.id, "tipo_alterado", { tipo, oci });
+    return enviar(res, 200, { ok: true });
+  }
+  if (r === "apac-mesmo-paciente") {
+    exigir(u);
+    const id = Number(q.get("id"));
+    const [a] = await sql`SELECT sisreg FROM apacs WHERE id = ${id}`;
+    if (!a) throw new Erro(404, "APAC não encontrada.");
+    const p = (a as { sisreg: DadosSisreg }).sisreg.paciente ?? {};
+    const cns = (p.cns ?? "").replace(/\D/g, ""), cpf = (p.cpf ?? "").replace(/\D/g, "");
+    const lista = await sql`SELECT id, codigo_solicitacao, status, data_marcacao, executante, procedimento, agrupada_em,
+        sisreg->'procedimentos' AS procedimentos FROM apacs
+      WHERE id <> ${id} AND ((${cns} <> '' AND sisreg->'paciente'->>'cns' = ${cns}) OR (${cpf} <> '' AND sisreg->'paciente'->>'cpf' = ${cpf}))
+      ORDER BY data_marcacao DESC NULLS LAST LIMIT 50`;
+    return enviar(res, 200, { lista });
+  }
+  if (r === "apac-juntar") {
+    const eu = exigir(u, "operador");
+    const id = Number(corpo.id); const outros = ((corpo.outros as number[]) ?? []).map(Number).filter((x) => x !== id);
+    const [a] = await sql`SELECT tipo, status, sisreg FROM apacs WHERE id = ${id}`;
+    if (!a) throw new Erro(404, "APAC não encontrada.");
+    const A = a as { tipo: string; status: string; sisreg: DadosSisreg };
+    if (A.tipo !== "oci") throw new Erro(409, "Juntar agendamentos só vale para OCI: mude o tipo para OCI primeiro.");
+    if (!["a_revisar", "pronta"].includes(A.status)) throw new Erro(409, "Só antes da autorização.");
+    const cns = (A.sisreg.paciente?.cns ?? "").replace(/\D/g, ""), cpf = (A.sisreg.paciente?.cpf ?? "").replace(/\D/g, "");
+    const ok = await sql`UPDATE apacs SET status = 'agrupada', agrupada_em = ${id}, atualizado_em = now()
+      WHERE id = ANY(${outros}) AND status IN ('a_revisar','pronta') AND agrupada_em IS NULL AND agrupadas = '{}'
+        AND ((${cns} <> '' AND sisreg->'paciente'->>'cns' = ${cns}) OR (${cpf} <> '' AND sisreg->'paciente'->>'cpf' = ${cpf}))
+      RETURNING id, codigo_solicitacao`;
+    const cods = ok.map((x) => (x as { codigo_solicitacao: string }).codigo_solicitacao);
+    if (cods.length) {
+      await sql`UPDATE apacs SET agrupadas = (SELECT array_agg(DISTINCT c) FROM unnest(agrupadas || ${cods}::text[]) c), status = 'a_revisar',
+          ajustes = ajustes - 'secundarios', atualizado_em = now() WHERE id = ${id}`;
+      for (const x of ok) await evento((x as { id: number }).id, eu.id, "juntada_na_oci", { apac: id });
+      await evento(id, eu.id, "agendamentos_juntados", { codigos: cods });
+    }
+    return enviar(res, 200, { juntados: cods.length, ignorados: outros.length - cods.length });
+  }
+  if (r === "apac-separar") {
+    const eu = exigir(u, "operador");
+    const id = Number(corpo.id), codigo = String(corpo.codigo);
+    const [a] = await sql`SELECT status FROM apacs WHERE id = ${id}`;
+    if (!a || !["a_revisar", "pronta"].includes((a as { status: string }).status)) throw new Erro(409, "Só antes da autorização.");
+    await sql`UPDATE apacs SET agrupadas = array_remove(agrupadas, ${codigo}), ajustes = ajustes - 'secundarios', status = 'a_revisar', atualizado_em = now() WHERE id = ${id}`;
+    const [b] = await sql`UPDATE apacs SET status = 'a_revisar', agrupada_em = NULL, atualizado_em = now() WHERE codigo_solicitacao = ${codigo} AND agrupada_em = ${id} RETURNING id`;
+    await evento(id, eu.id, "agendamento_separado", { codigo });
+    if (b) await evento((b as { id: number }).id, eu.id, "separada_da_oci", { apac: id });
+    return enviar(res, 200, { ok: true });
+  }
+  if (r === "apac-encerrar") {
+    const eu = exigir(u, "operador");
+    const itens = (corpo.itens as { id: number; data_saida?: string; motivo?: string }[]) ?? [];
+    const forcar = corpo.forcar === true;
+    const { cfg } = await contexto();
+    const feitas: number[] = []; const erros: { id: number; erro: string }[] = [];
+    for (const it of itens) {
+      try {
+        const [a] = await sql.query(`SELECT ${LIST_COLS} FROM apacs WHERE id = $1`, [Number(it.id)]) as unknown as LinhaApac[];
+        if (!a || a.status !== "autorizada") throw new Error("só APAC autorizada pode ser encerrada");
+        if (a.exportacao_id) throw new Error("já exportada para o SIA — desfaça a exportação para mudar");
+        const motivo = String(it.motivo || corpo.motivo || cfg.motivo_saida_padrao || "");
+        if (!MOTIVOS_SAIDA[motivo]) throw new Error("motivo de saída inválido para APAC do programa (use 1.1, 1.2, 1.4, 1.5 ou 4.x)");
+        const datas = datasProcedimentos(procsExecucao(a));
+        if (!forcar && !it.data_saida && !datas.todosExecutados)
+          throw new Error(`nem todos os procedimentos constam como realizados no SISREG${datas.faltas ? ` (${datas.faltas} falta)` : ""} — se a OCI não foi concluída, ela vai para BPA-I`);
+        const saida = String(it.data_saida || datas.ultimo || "");
+        if (!saida) throw new Error("informe a data de saída (data do último procedimento)");
+        const vi = isoDia(a.validade_inicio)!, vf = isoDia(a.validade_fim)!;
+        if (saida < vi || saida > vf) throw new Error(`a data de saída tem de estar dentro da validade (${vi.split("-").reverse().join("/")} a ${vf.split("-").reverse().join("/")})`);
+        await sql`UPDATE apacs SET data_saida = ${saida}, motivo_saida = ${motivo}, encerrada_em = now(), atualizado_em = now() WHERE id = ${a.id}`;
+        await evento(a.id, eu.id, "encerrada", { data_saida: saida, motivo, forcado: forcar || !!it.data_saida });
+        feitas.push(a.id);
+      } catch (e) { erros.push({ id: Number(it.id), erro: (e as Error).message }); }
+    }
+    return enviar(res, 200, { feitas, erros });
+  }
+  if (r === "exportar") {
+    const eu = exigir(u, "operador");
+    const competencia = String(corpo.competencia ?? "").replace(/\D/g, "");
+    if (!/^20\d{2}(0[1-9]|1[0-2])$/.test(competencia)) throw new Erro(400, "Informe a competência no formato AAAAMM.");
+    const cnes = String(corpo.cnes ?? "").replace(/\D/g, "");
+    const simular = corpo.simular === true;
+    const { ctx: base, cfg } = await contexto();
+    const iniCmp = `${competencia.slice(0, 4)}-${competencia.slice(4)}-01`;
+    const fimCmp = validadePadrao(iniCmp, 1);
+    const linhas = await sql.query(`SELECT ${LIST_COLS} FROM apacs WHERE status = 'autorizada' AND exportacao_id IS NULL
+        AND validade_inicio <= $1::date AND validade_fim >= $2::date ORDER BY numero_apac`, [fimCmp, iniCmp]) as unknown as LinhaApac[];
+    const incluidas: ApacExport[] = []; const ids: number[] = [];
+    const ignoradas: { id: number; paciente: string | null; numero: string | null; motivos: string[] }[] = [];
+    for (const a of linhas) {
+      const { laudo, ctx } = laudoDa(a, base);
+      if (cnes && laudo.executante_cnes !== cnes) continue;
+      const motivos = [...pendencias(laudo, ctx).filter((p) => p.grave).map((p) => p.rotulo), ...pendenciasExportacao(laudo, {
+        numero_apac: a.numero_apac, data_saida: isoDia(a.data_saida), motivo_saida: a.motivo_saida,
+        validade_inicio: isoDia(a.validade_inicio), validade_fim: isoDia(a.validade_fim) })];
+      if (a.data_saida && isoDia(a.data_saida)! > fimCmp) motivos.push("data de saída depois desta competência");
+      if (a.cancelada_sisreg) motivos.push("agendamento cancelado no SISREG — confira antes");
+      if (motivos.length) { ignoradas.push({ id: a.id, paciente: a.paciente_nome, numero: a.numero_apac, motivos }); continue; }
+      ids.push(a.id);
+      incluidas.push({
+        numero: a.numero_apac!, laudo, cpfObrigatorio: exigeCpf(a.tipo, laudo.proc_codigo, base.procs),
+        validade_inicio: isoDia(a.validade_inicio)!, validade_fim: isoDia(a.validade_fim)!, data_autorizacao: isoDia(a.data_autorizacao)!,
+        data_saida: isoDia(a.data_saida)!, motivo_saida: a.motivo_saida!, autorizador_nome: a.autorizador_nome ?? "",
+        autorizador_cns: a.autorizador_cns ?? "", orgao_emissor: a.orgao_emissor ?? String(cfg.orgao_emissor ?? ""), oci: a.tipo === "oci",
+      });
+    }
+    if (simular || !incluidas.length) return enviar(res, 200, { simulacao: true, quantidade: incluidas.length, ignoradas });
+    const conteudo = arquivoApac(incluidas, {
+      competencia, uf: String(cfg.uf ?? "50"), orgao_nome: String(cfg.orgao_nome ?? ""), orgao_sigla: String(cfg.orgao_sigla ?? ""),
+      orgao_cnpj: String(cfg.orgao_cnpj ?? ""), destino_nome: String(cfg.destino_nome ?? ""), destino_tipo: String(cfg.destino_tipo ?? "M"),
+      tipo_atendimento: String(cfg.tipo_atendimento ?? "00"), hoje: hojeMS(), versao: "APACSISREG 1.0",
+    });
+    const arquivo = `APAC_${competencia}${cnes ? "_" + cnes : ""}_${hojeMS().replace(/-/g, "")}.txt`;
+    const [x] = await sql`INSERT INTO exportacoes (competencia, cnes, quantidade, arquivo, conteudo, gerado_por)
+      VALUES (${competencia}, ${cnes || null}, ${incluidas.length}, ${arquivo}, ${conteudo}, ${eu.id}) RETURNING id`;
+    const expId = (x as { id: number }).id;
+    await sql`UPDATE apacs SET exportacao_id = ${expId}, competencia = ${competencia} WHERE id = ANY(${ids})`;
+    for (const id of ids) await evento(id, eu.id, "exportada", { competencia, exportacao: expId });
+    return enviar(res, 200, { id: expId, arquivo, quantidade: incluidas.length, ignoradas });
+  }
+  if (r === "exportacoes") {
+    exigir(u);
+    const lista = await sql`SELECT e.id, e.competencia, e.cnes, e.quantidade, e.arquivo, e.gerado_em, e.desfeita_em, u.nome
+      FROM exportacoes e LEFT JOIN usuarios u ON u.id = e.gerado_por ORDER BY e.id DESC LIMIT 60`;
+    return enviar(res, 200, { lista });
+  }
+  if (r === "exportacao-arquivo") {
+    exigir(u, "operador");
+    const [x] = await sql`SELECT arquivo, conteudo FROM exportacoes WHERE id = ${Number(q.get("id"))}`;
+    if (!x) throw new Erro(404, "Exportação não encontrada.");
+    const X = x as { arquivo: string; conteudo: string };
+    res.writeHead(200, { "Content-Type": "text/plain; charset=windows-1252", "Content-Disposition": `attachment; filename="${X.arquivo}"`, "Cache-Control": "no-store" });
+    return res.end(Buffer.from(X.conteudo, "latin1"));
+  }
+  if (r === "exportacao-desfazer") {
+    const eu = exigir(u, "admin");
+    const id = Number(corpo.id);
+    await sql`UPDATE exportacoes SET desfeita_em = now() WHERE id = ${id} AND desfeita_em IS NULL`;
+    const lib = await sql`UPDATE apacs SET exportacao_id = NULL, competencia = NULL WHERE exportacao_id = ${id} RETURNING id`;
+    for (const a of lib) await evento((a as { id: number }).id, eu.id, "exportacao_desfeita", { exportacao: id });
+    return enviar(res, 200, { liberadas: lib.length });
+  }
+  if (r === "oci-salvar") {
+    const eu = exigir(u, "admin");
+    const cod = String(corpo.codigo ?? "").replace(/\D/g, "");
+    if (!/^09\d{8}$/.test(cod)) throw new Erro(400, "O código da OCI tem 10 dígitos e começa com 09.");
+    const lista = (v: unknown) => String(Array.isArray(v) ? v.join(",") : v ?? "").split(/[\s,;]+/).map((x) => x.replace(/\D/g, "")).filter((x) => x.length === 10);
+    await sql`INSERT INTO ocis (codigo, nome, valor, gatilhos, compativeis, um_de, exige_consulta, cbo_principal, ativo, observacao)
+      VALUES (${cod}, ${String(corpo.nome ?? "").trim()}, ${corpo.valor ? Number(String(corpo.valor).replace(",", ".")) : null}, ${lista(corpo.gatilhos)}, ${lista(corpo.compativeis)},
+              ${lista(corpo.um_de)}, ${corpo.exige_consulta !== false}, ${String(corpo.cbo_principal ?? "").replace(/\D/g, "") || null}, ${corpo.ativo !== false},
+              ${String(corpo.observacao ?? "") || null})
+      ON CONFLICT (codigo) DO UPDATE SET nome = EXCLUDED.nome, valor = EXCLUDED.valor, gatilhos = EXCLUDED.gatilhos, compativeis = EXCLUDED.compativeis,
+        um_de = EXCLUDED.um_de, exige_consulta = EXCLUDED.exige_consulta, cbo_principal = EXCLUDED.cbo_principal, ativo = EXCLUDED.ativo, observacao = EXCLUDED.observacao`;
+    await evento(null, eu.id, "oci_salva", { codigo: cod });
+    return enviar(res, 200, { ok: true });
   }
   if (r === "apac-negar") {
     const eu = exigir(u, "medico");
@@ -352,8 +569,9 @@ async function rota(r: string, req: Req, res: ServerResponse) {
     const eu = exigir(u, "admin");
     const motivo = String(corpo.motivo ?? "").trim();
     if (motivo.length < 5) throw new Erro(400, "Escreva o motivo.");
-    const [a] = await sql`SELECT numero_apac FROM apacs WHERE id = ${Number(corpo.id)}`;
-    await sql`UPDATE apacs SET status = 'pronta', numero_apac = null, data_autorizacao = null, validade_inicio = null, validade_fim = null,
+    const [a] = await sql`SELECT numero_apac, exportacao_id FROM apacs WHERE id = ${Number(corpo.id)}`;
+    if ((a as { exportacao_id: number | null })?.exportacao_id) throw new Erro(409, "APAC já exportada para o SIA: desfaça a exportação antes.");
+    await sql`UPDATE apacs SET status = 'pronta', numero_apac = null, data_saida = null, motivo_saida = null, encerrada_em = null, data_autorizacao = null, validade_inicio = null, validade_fim = null,
         motivo_negativa = null, atualizado_em = now() WHERE id = ${Number(corpo.id)}`;
     await evento(Number(corpo.id), eu.id, "reaberta", { motivo, numero_anterior: (a as { numero_apac: string | null })?.numero_apac ?? null });
     return enviar(res, 200, { ok: true });
@@ -376,11 +594,15 @@ async function rota(r: string, req: Req, res: ServerResponse) {
     const eu = exigir(u, "admin");
     const sig = String(corpo.sigtap ?? "").replace(/\D/g, "");
     if (sig.length !== 10) throw new Erro(400, "O código SIGTAP tem 10 dígitos.");
-    await sql`INSERT INTO procedimentos_apac (sigtap, nome, ativo, quantidade, servico, classificacao, observacao)
+    const quinto = String(corpo.quinto_digito ?? "").replace(/\D/g, "").slice(0, 1) || null;
+    if (quinto === "0") throw new Erro(400, "O 5º dígito 0 não é aceito.");
+    await sql`INSERT INTO procedimentos_apac (sigtap, nome, ativo, quantidade, servico, classificacao, observacao, quinto_digito, cbo, exige_cpf)
       VALUES (${sig}, ${String(corpo.nome ?? "").trim()}, ${corpo.ativo !== false}, ${Number(corpo.quantidade ?? 1)}, ${String(corpo.servico ?? "") || null},
-              ${String(corpo.classificacao ?? "") || null}, ${String(corpo.observacao ?? "") || null})
+              ${String(corpo.classificacao ?? "") || null}, ${String(corpo.observacao ?? "") || null}, ${quinto},
+              ${String(corpo.cbo ?? "").replace(/\D/g, "") || null}, ${corpo.exige_cpf !== false})
       ON CONFLICT (sigtap) DO UPDATE SET nome = EXCLUDED.nome, ativo = EXCLUDED.ativo, quantidade = EXCLUDED.quantidade,
-        servico = EXCLUDED.servico, classificacao = EXCLUDED.classificacao, observacao = EXCLUDED.observacao`;
+        servico = EXCLUDED.servico, classificacao = EXCLUDED.classificacao, observacao = EXCLUDED.observacao,
+        quinto_digito = EXCLUDED.quinto_digito, cbo = EXCLUDED.cbo, exige_cpf = EXCLUDED.exige_cpf`;
     await evento(null, eu.id, "procedimento_salvo", { sigtap: sig, ativo: corpo.ativo !== false });
     return enviar(res, 200, { ok: true });
   }
@@ -389,13 +611,14 @@ async function rota(r: string, req: Req, res: ServerResponse) {
     const crm = String(corpo.crm ?? "").replace(/\D/g, "") || null;
     const cpf = String(corpo.cpf ?? "").replace(/\D/g, "") || null;
     const cns = String(corpo.cns ?? "").replace(/\D/g, "") || null;
-    if (!crm && !cpf) throw new Erro(400, "Informe o CRM ou o CPF do profissional.");
+    if (!crm && !cpf && !corpo.so_nome) throw new Erro(400, "Informe o CRM ou o CPF do profissional.");
     if (cns && cns.length !== 15) throw new Erro(400, "O CNS tem 15 dígitos.");
-    if (corpo.id) await sql`UPDATE profissionais SET crm = ${crm}, cpf = ${cpf}, nome = ${String(corpo.nome).trim()}, cns = ${cns}, atualizado_em = now() WHERE id = ${Number(corpo.id)}`;
+    const cbo = String(corpo.cbo ?? "").replace(/\D/g, "") || null;
+    if (corpo.id) await sql`UPDATE profissionais SET crm = ${crm}, cpf = ${cpf}, nome = ${String(corpo.nome).trim()}, cns = ${cns}, cbo = ${cbo}, atualizado_em = now() WHERE id = ${Number(corpo.id)}`;
     else {
       const [ex] = await sql`SELECT id FROM profissionais WHERE (crm IS NOT NULL AND crm = ${crm}) OR (cpf IS NOT NULL AND cpf = ${cpf}) LIMIT 1`;
-      if (ex) await sql`UPDATE profissionais SET crm = coalesce(${crm}, crm), cpf = coalesce(${cpf}, cpf), nome = ${String(corpo.nome).trim()}, cns = ${cns}, atualizado_em = now() WHERE id = ${(ex as { id: number }).id}`;
-      else await sql`INSERT INTO profissionais (crm, cpf, nome, cns) VALUES (${crm}, ${cpf}, ${String(corpo.nome).trim()}, ${cns})`;
+      if (ex) await sql`UPDATE profissionais SET crm = coalesce(${crm}, crm), cpf = coalesce(${cpf}, cpf), nome = ${String(corpo.nome).trim()}, cns = ${cns}, cbo = coalesce(${cbo}, cbo), atualizado_em = now() WHERE id = ${(ex as { id: number }).id}`;
+      else await sql`INSERT INTO profissionais (crm, cpf, nome, cns, cbo) VALUES (${crm}, ${cpf}, ${String(corpo.nome).trim()}, ${cns}, ${cbo})`;
     }
     await evento(null, eu.id, "profissional_salvo", { crm });
     return enviar(res, 200, { ok: true });
@@ -403,7 +626,8 @@ async function rota(r: string, req: Req, res: ServerResponse) {
   if (r === "config-salvar") {
     const eu = exigir(u, "admin");
     const chave = String(corpo.chave);
-    if (!["orgao_emissor", "data_inicial_busca", "validade_meses", "raca_padrao"].includes(chave)) throw new Erro(400, "Configuração inválida.");
+    if (!["orgao_emissor", "data_inicial_busca", "validade_meses", "raca_padrao", "uf", "orgao_nome", "orgao_sigla",
+      "orgao_cnpj", "destino_nome", "destino_tipo", "tipo_atendimento", "motivo_saida_padrao"].includes(chave)) throw new Erro(400, "Configuração inválida.");
     await sql`INSERT INTO configuracao (chave, valor) VALUES (${chave}, ${JSON.stringify(corpo.valor)}) ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor`;
     await evento(null, eu.id, "configuracao", { chave, valor: corpo.valor });
     return enviar(res, 200, { ok: true });

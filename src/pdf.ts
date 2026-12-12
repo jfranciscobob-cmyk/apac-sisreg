@@ -1,6 +1,6 @@
 // Preenche o formulário oficial "APAC – Laudo de Solicitação/Autorização" (2 páginas) por cima do PDF original.
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
-import { dataBR, RACAS, type Laudo } from "../shared/laudo";
+import { dataBR, RACAS, documentoPaciente, type Laudo } from "../shared/laudo";
 
 export type Autorizacao = {
   autorizador_nome?: string | null; autorizador_cns?: string | null; orgao_emissor?: string | null; numero_apac?: string | null;
@@ -97,7 +97,7 @@ function telefone(c: Ctx, ddd: string, num: string, x0: number, passo: number, b
   else texto(c, n.replace(/^(\d{5})(\d{4})$/, "$1-$2"), x0 + 2 * passo + 4, base, passo * 8 - 6, 9);
 }
 
-function pagina1(c: Ctx, l: Laudo) {
+function pagina1(c: Ctx, l: Laudo, cpfObrigatorio: boolean) {
   // Estabelecimento solicitante
   texto(c, l.estab_solicitante_nome, 36, 99, 410);
   celulas(c, l.estab_solicitante_cnes, 460.1, 14.6, 7, 99);
@@ -105,7 +105,7 @@ function pagina1(c: Ctx, l: Laudo) {
   texto(c, l.paciente_nome, 36, 143, 348, 10, true);
   texto(c, l.prontuario, 393, 143, 78);
   marcaX(c, l.situacao_rua === "S" ? 526 : 551, 143);
-  const doc = dig(l.paciente_documento);
+  const doc = documentoPaciente(l, cpfObrigatorio).numero;
   celulas(c, doc, 32.2, 17.7, 15, 168);
   data(c, l.nascimento, 307, 334, 357, 168);
   if (l.sexo === "M") marcaX(c, 413, 165);
@@ -116,7 +116,7 @@ function pagina1(c: Ctx, l: Laudo) {
   telefone(c, l.tel_ddd, l.tel_numero, 404.3, 15.75, 192.5);
   texto(c, l.responsavel_nome, 36, 214, 362);
   telefone(c, l.resp_ddd, l.resp_numero, 405.2, 15.75, 217);
-  texto(c, l.endereco, 36, 236, 524);
+  texto(c, [[l.end_tipo, l.end_logradouro].filter(Boolean).join(" "), l.end_numero, l.end_complemento, l.end_bairro].filter(Boolean).join(", "), 36, 236, 524);
   texto(c, l.municipio, 36, 261, 318);
   texto(c, dig(l.ibge), 360, 261, 72, 10, true);
   celulas(c, l.uf, 438, 14.9, 2, 262, 9, true);
@@ -162,7 +162,7 @@ function pagina2(c: Ctx, l: Laudo, a: Autorizacao | null) {
   celulas(c, l.executante_cnes, 432, 15.7, 7, 278);
 }
 
-export async function gerarLaudos(itens: { laudo: Laudo; aut: Autorizacao | null; codigo?: string }[]): Promise<Uint8Array> {
+export async function gerarLaudos(itens: { laudo: Laudo; aut: Autorizacao | null; codigo?: string; cpf?: boolean }[]): Promise<Uint8Array> {
   const base = await PDFDocument.load(await carregarModelo());
   const out = await PDFDocument.create();
   const f = await out.embedFont(StandardFonts.Helvetica);
@@ -170,7 +170,7 @@ export async function gerarLaudos(itens: { laudo: Laudo; aut: Autorizacao | null
   for (const it of itens) {
     const [p1, p2] = await out.copyPages(base, [0, 1]);
     out.addPage(p1!); out.addPage(p2!);
-    pagina1({ page: p1!, f, fb }, it.laudo);
+    pagina1({ page: p1!, f, fb }, it.laudo, !!it.cpf);
     pagina2({ page: p2!, f, fb }, it.laudo, it.aut);
     if (it.codigo) {
       p2!.drawText(`SISREG ${it.codigo} · gerado em ${new Date().toLocaleString("pt-BR")}`, { x: 30, y: H - 312, size: 6, font: f, color: rgb(0.45, 0.45, 0.45) });

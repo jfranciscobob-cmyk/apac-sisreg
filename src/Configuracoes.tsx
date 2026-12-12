@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "./api";
 import { useApp, TrocarSenha } from "./App";
-import { RACAS, numeroComDv } from "../shared/laudo";
+import { RACAS, MOTIVOS_SAIDA, numeroComDv } from "../shared/laudo";
 import { esquecerModelo } from "./pdf";
 
 export function Configuracoes() {
@@ -11,6 +11,7 @@ export function Configuracoes() {
     <div className="grade-config">
       <ModeloLaudo admin={admin} />
       <Procedimentos admin={admin} />
+      <Ocis admin={admin} />
       <Profissionais />
       {admin && <Parametros />}
       <Faixas admin={admin} />
@@ -44,7 +45,8 @@ function ModeloLaudo({ admin }: { admin: boolean }) {
 
 function Procedimentos({ admin }: { admin: boolean }) {
   const { cad, recarregarCad, aviso } = useApp();
-  const vazio = { sigtap: "", nome: "", quantidade: 1, servico: "", classificacao: "", observacao: "", ativo: true };
+  const vazio = { sigtap: "", nome: "", quantidade: 1, servico: "", classificacao: "", observacao: "", ativo: true, quinto_digito: "7", cbo: "", exige_cpf: true };
+  const deP = (p: (typeof cad.procedimentos)[number]) => ({ ...vazio, ...p, servico: p.servico ?? "", classificacao: p.classificacao ?? "", observacao: p.observacao ?? "", quinto_digito: p.quinto_digito ?? "", cbo: p.cbo ?? "" });
   const [f, setF] = useState(vazio);
   const salvar = async (p: typeof f) => {
     try { await api("procedimento-salvar", p); await recarregarCad(); aviso("Procedimento salvo. Clique em \"Buscar no SISREG agora\" para gerar os laudos."); setF(vazio); }
@@ -54,15 +56,16 @@ function Procedimentos({ admin }: { admin: boolean }) {
     <section className="painel">
       <h2>Procedimentos que geram APAC</h2>
       <p className="mudo">O robô procura no SISREG os agendamentos destes códigos SIGTAP. Confira no SIGTAP se o instrumento de registro do procedimento é APAC.</p>
-      <table><thead><tr><th>SIGTAP</th><th>Nome</th><th>Qtd</th><th>Serviço/Class.</th><th>Ativo</th></tr></thead><tbody>
+      <div className="tabela-rola"><table><thead><tr><th>SIGTAP</th><th>Nome</th><th>Qtd</th><th>Serviço/Class.</th><th>5º díg.</th><th>CBO</th><th>CPF obrig.</th><th>Ativo</th></tr></thead><tbody>
         {cad.procedimentos.map((p) => (
           <tr key={p.sigtap} className={p.ativo ? "" : "inativo"}>
             <td>{p.sigtap}</td><td>{p.nome}{p.observacao && <div className="mudo">{p.observacao}</div>}</td><td>{p.quantidade}</td><td>{p.servico ?? "—"} / {p.classificacao ?? "—"}</td>
-            <td>{admin ? <input type="checkbox" checked={p.ativo} onChange={() => salvar({ ...vazio, ...p, servico: p.servico ?? "", classificacao: p.classificacao ?? "", observacao: p.observacao ?? "", ativo: !p.ativo })} /> : p.ativo ? "sim" : "não"}
-              {admin && <button className="link" onClick={() => setF({ ...vazio, ...p, servico: p.servico ?? "", classificacao: p.classificacao ?? "", observacao: p.observacao ?? "" })}>editar</button>}</td>
+            <td>{p.quinto_digito ?? "livre"}</td><td>{p.cbo ?? "—"}</td><td>{p.exige_cpf ? "sim" : "não"}</td>
+            <td>{admin ? <input type="checkbox" checked={p.ativo} onChange={() => salvar({ ...deP(p), ativo: !p.ativo })} /> : p.ativo ? "sim" : "não"}
+              {admin && <button className="link" onClick={() => setF(deP(p))}>editar</button>}</td>
           </tr>
         ))}
-      </tbody></table>
+      </tbody></table></div>
       {admin && (
         <form className="linha-form" onSubmit={(e) => { e.preventDefault(); salvar(f); }}>
           <input placeholder="Código SIGTAP (10 dígitos)" value={f.sigtap} onChange={(e) => setF({ ...f, sigtap: e.target.value.replace(/\D/g, "").slice(0, 10) })} required />
@@ -71,6 +74,12 @@ function Procedimentos({ admin }: { admin: boolean }) {
           <input placeholder="Serviço (3 díg.)" value={f.servico} onChange={(e) => setF({ ...f, servico: e.target.value.replace(/\D/g, "").slice(0, 3) })} />
           <input placeholder="Classif. (3 díg.)" value={f.classificacao} onChange={(e) => setF({ ...f, classificacao: e.target.value.replace(/\D/g, "").slice(0, 3) })} />
           <input placeholder="Observação" value={f.observacao} onChange={(e) => setF({ ...f, observacao: e.target.value })} />
+          <label className="inline" title="Programa Agora Tem Especialistas / PMAE (ex.: SADT por imagem, atributo 065) = 7">5º dígito
+            <select value={f.quinto_digito} onChange={(e) => setF({ ...f, quinto_digito: e.target.value })}>
+              <option value="7">7 – programa (PMAE/PATE)</option><option value="">livre (faixa normal)</option>
+            </select></label>
+          <input placeholder="CBO do executante" value={f.cbo} onChange={(e) => setF({ ...f, cbo: e.target.value.replace(/\D/g, "").slice(0, 6) })} />
+          <label className="inline"><input type="checkbox" checked={f.exige_cpf} onChange={(e) => setF({ ...f, exige_cpf: e.target.checked })} /> exige CPF (atributo 058)</label>
           <button className="primario">Salvar procedimento</button>
         </form>
       )}
@@ -78,25 +87,65 @@ function Procedimentos({ admin }: { admin: boolean }) {
   );
 }
 
-function Profissionais() {
+function Ocis({ admin }: { admin: boolean }) {
   const { cad, recarregarCad, aviso } = useApp();
-  const vazio = { id: 0, crm: "", cpf: "", nome: "", cns: "" };
+  const vazio = { codigo: "", nome: "", valor: "", gatilhos: "", compativeis: "", um_de: "", exige_consulta: true, cbo_principal: "", ativo: true, observacao: "" };
   const [f, setF] = useState(vazio);
   return (
     <section className="painel">
-      <h2>Médicos solicitantes (CNS)</h2>
-      <p className="mudo">O SISREG traz o CRM do médico, mas não o CNS que a APAC exige. Cadastre uma vez por médico.</p>
-      <table><thead><tr><th>Nome</th><th>CRM</th><th>CNS</th><th></th></tr></thead><tbody>
-        {cad.profissionais.map((p) => <tr key={p.id}><td>{p.nome}</td><td>{p.crm ?? "—"}</td><td>{p.cns ?? <span className="txt-erro">sem CNS</span>}</td>
-          <td><button className="link" onClick={() => setF({ id: p.id, crm: p.crm ?? "", cpf: p.cpf ?? "", nome: p.nome, cns: p.cns ?? "" })}>editar</button></td></tr>)}
+      <h2>OCIs (Ofertas de Cuidados Integrados)</h2>
+      <p className="mudo">O SISREG agenda os exames e consultas separados; a APAC de OCI usa o código do Grupo 09 como principal e esses agendamentos como secundários.
+        "Gatilhos" = procedimentos que, quando agendados, sugerem esta OCI na revisão. "Compatíveis" e "ao menos um de" vêm do SIGTAP (Relatórios → Compatibilidades).</p>
+      <table><thead><tr><th>OCI</th><th>Valor</th><th>Gatilhos</th><th>Regras</th><th></th></tr></thead><tbody>
+        {cad.ocis.map((o) => <tr key={o.codigo} className={o.ativo ? "" : "inativo"}>
+          <td>{o.codigo}<div className="mudo">{o.nome}</div></td><td>{o.valor ? `R$ ${String(o.valor).replace(".", ",")}` : "—"}</td>
+          <td>{o.gatilhos.join(", ") || "—"}</td>
+          <td className="mudo">{o.exige_consulta ? "consulta obrigatória; " : ""}{o.um_de.length ? `ao menos um de ${o.um_de.join(", ")}; ` : ""}{o.compativeis.length ? `${o.compativeis.length} compatíveis` : "compatíveis não cadastrados"}</td>
+          <td>{admin && <button className="link" onClick={() => setF({ codigo: o.codigo, nome: o.nome, valor: o.valor ? String(o.valor) : "", gatilhos: o.gatilhos.join(", "),
+            compativeis: o.compativeis.join(", "), um_de: o.um_de.join(", "), exige_consulta: o.exige_consulta, cbo_principal: o.cbo_principal ?? "", ativo: o.ativo, observacao: o.observacao ?? "" })}>editar</button>}</td>
+        </tr>)}
+      </tbody></table>
+      {admin && <form className="form-oci" onSubmit={async (e) => {
+        e.preventDefault();
+        try { await api("oci-salvar", f); await recarregarCad(); setF(vazio); aviso("OCI salva."); } catch (x) { aviso((x as Error).message, true); }
+      }}>
+        <label>Código (Grupo 09)<input value={f.codigo} onChange={(e) => setF({ ...f, codigo: e.target.value.replace(/\D/g, "").slice(0, 10) })} required /></label>
+        <label>Nome<input value={f.nome} onChange={(e) => setF({ ...f, nome: e.target.value })} required /></label>
+        <label>Valor SIGTAP (R$)<input value={f.valor} onChange={(e) => setF({ ...f, valor: e.target.value })} /></label>
+        <label>CBO do médico da avaliação diagnóstica<input value={f.cbo_principal} onChange={(e) => setF({ ...f, cbo_principal: e.target.value.replace(/\D/g, "").slice(0, 6) })} /></label>
+        <label className="cheio">Gatilhos (códigos SIGTAP agendados no SISREG)<input value={f.gatilhos} onChange={(e) => setF({ ...f, gatilhos: e.target.value })} placeholder="0204030030, 0205020097" /></label>
+        <label className="cheio">Secundários compatíveis (deixe vazio para não conferir)<input value={f.compativeis} onChange={(e) => setF({ ...f, compativeis: e.target.value })} /></label>
+        <label className="cheio">Exige ao menos um destes secundários<input value={f.um_de} onChange={(e) => setF({ ...f, um_de: e.target.value })} /></label>
+        <label className="cheio">Observação<input value={f.observacao} onChange={(e) => setF({ ...f, observacao: e.target.value })} /></label>
+        <label className="inline"><input type="checkbox" checked={f.exige_consulta} onChange={(e) => setF({ ...f, exige_consulta: e.target.checked })} /> exige consulta/teleconsulta especializada</label>
+        <label className="inline"><input type="checkbox" checked={f.ativo} onChange={(e) => setF({ ...f, ativo: e.target.checked })} /> ativa</label>
+        <div className="cheio acoes"><button className="primario">Salvar OCI</button>{f.codigo && <button type="button" onClick={() => setF(vazio)}>Limpar</button>}</div>
+      </form>}
+    </section>
+  );
+}
+
+function Profissionais() {
+  const { cad, recarregarCad, aviso } = useApp();
+  const vazio = { id: 0, crm: "", cpf: "", nome: "", cns: "", cbo: "" };
+  const [f, setF] = useState(vazio);
+  return (
+    <section className="painel">
+      <h2>Médicos (CNS e CBO)</h2>
+      <p className="mudo">O SISREG traz o CRM do médico solicitante e só o nome do executante — nenhum dos dois com CNS. Cadastre uma vez por médico
+        (o solicitante é achado pelo CRM; o executante pelo nome exatamente como vem no SISREG).</p>
+      <table><thead><tr><th>Nome</th><th>CRM</th><th>CNS</th><th>CBO</th><th></th></tr></thead><tbody>
+        {cad.profissionais.map((p) => <tr key={p.id}><td>{p.nome}</td><td>{p.crm ?? "—"}</td><td>{p.cns ?? <span className="txt-erro">sem CNS</span>}</td><td>{p.cbo ?? "—"}</td>
+          <td><button className="link" onClick={() => setF({ id: p.id, crm: p.crm ?? "", cpf: p.cpf ?? "", nome: p.nome, cns: p.cns ?? "", cbo: p.cbo ?? "" })}>editar</button></td></tr>)}
       </tbody></table>
       <form className="linha-form" onSubmit={async (e) => {
         e.preventDefault();
-        try { await api("profissional-salvar", { ...f, id: f.id || undefined }); await recarregarCad(); setF(vazio); aviso("Médico salvo."); } catch (x) { aviso((x as Error).message, true); }
+        try { await api("profissional-salvar", { ...f, id: f.id || undefined, so_nome: !f.crm && !f.cpf }); await recarregarCad(); setF(vazio); aviso("Médico salvo."); } catch (x) { aviso((x as Error).message, true); }
       }}>
         <input placeholder="Nome" value={f.nome} onChange={(e) => setF({ ...f, nome: e.target.value })} required />
         <input placeholder="CRM (só números)" value={f.crm} onChange={(e) => setF({ ...f, crm: e.target.value.replace(/\D/g, "") })} />
         <input placeholder="CNS (15 dígitos)" value={f.cns} onChange={(e) => setF({ ...f, cns: e.target.value.replace(/\D/g, "").slice(0, 15) })} />
+        <input placeholder="CBO (ex.: 225320)" value={f.cbo} onChange={(e) => setF({ ...f, cbo: e.target.value.replace(/\D/g, "").slice(0, 6) })} />
         <button className="primario">{f.id ? "Salvar alteração" : "Incluir médico"}</button>
         {f.id ? <button type="button" onClick={() => setF(vazio)}>Cancelar</button> : null}
       </form>
@@ -107,7 +156,10 @@ function Profissionais() {
 function Parametros() {
   const { cad, recarregarCad, aviso } = useApp();
   const c = cad.configuracao;
-  const [v, setV] = useState({ orgao_emissor: String(c.orgao_emissor ?? ""), data_inicial_busca: String(c.data_inicial_busca ?? ""), validade_meses: Number(c.validade_meses ?? 3), raca_padrao: String(c.raca_padrao ?? "99") });
+  const txt = (k: string) => String(c[k] ?? "");
+  const [v, setV] = useState({ orgao_emissor: txt("orgao_emissor"), data_inicial_busca: txt("data_inicial_busca"), validade_meses: Number(c.validade_meses ?? 3),
+    raca_padrao: txt("raca_padrao"), uf: txt("uf") || "50", orgao_nome: txt("orgao_nome"), orgao_sigla: txt("orgao_sigla"), orgao_cnpj: txt("orgao_cnpj"),
+    destino_nome: txt("destino_nome"), destino_tipo: txt("destino_tipo") || "M", tipo_atendimento: txt("tipo_atendimento") || "00", motivo_saida_padrao: txt("motivo_saida_padrao") || "12" });
   const salvar = async () => {
     try { for (const [chave, valor] of Object.entries(v)) await api("config-salvar", { chave, valor }); await recarregarCad(); aviso("Parâmetros salvos."); }
     catch (e) { aviso((e as Error).message, true); }
@@ -117,10 +169,23 @@ function Parametros() {
       <h2>Parâmetros</h2>
       <label>Código do órgão emissor (aparece no laudo)<input value={v.orgao_emissor} onChange={(e) => setV({ ...v, orgao_emissor: e.target.value.toUpperCase() })} /></label>
       <label>Buscar agendamentos a partir de<input type="date" value={v.data_inicial_busca} onChange={(e) => setV({ ...v, data_inicial_busca: e.target.value })} /></label>
-      <label>Validade padrão da APAC (competências)<input type="number" min={1} max={3} value={v.validade_meses} onChange={(e) => setV({ ...v, validade_meses: Number(e.target.value) })} /></label>
-      <label>Raça/cor quando não houver informação
-        <select value={v.raca_padrao} onChange={(e) => setV({ ...v, raca_padrao: e.target.value })}>{Object.entries(RACAS).map(([k, n]) => <option key={k} value={k}>{k} – {n}</option>)}</select>
+      <label>Validade da APAC (competências; normal = 3)<input type="number" min={1} max={3} value={v.validade_meses} onChange={(e) => setV({ ...v, validade_meses: Number(e.target.value) })} /></label>
+      <label>Raça/cor quando o SISREG não informa (o código 99 não é mais aceito)
+        <select value={v.raca_padrao} onChange={(e) => setV({ ...v, raca_padrao: e.target.value })}>
+          <option value="">Deixar em branco (pendência na revisão)</option>{Object.entries(RACAS).map(([k, n]) => <option key={k} value={k}>{k} – {n}</option>)}</select>
       </label>
+      <label>Motivo de saída padrão no encerramento
+        <select value={v.motivo_saida_padrao} onChange={(e) => setV({ ...v, motivo_saida_padrao: e.target.value })}>{Object.entries(MOTIVOS_SAIDA).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
+      </label>
+      <h3>Arquivo para o SIA (cabeçalho)</h3>
+      <label>Código da UF (IBGE)<input value={v.uf} onChange={(e) => setV({ ...v, uf: e.target.value.replace(/\D/g, "").slice(0, 2) })} /></label>
+      <label>Nome do órgão responsável pela informação<input value={v.orgao_nome} onChange={(e) => setV({ ...v, orgao_nome: e.target.value })} /></label>
+      <label>Sigla do órgão<input value={v.orgao_sigla} onChange={(e) => setV({ ...v, orgao_sigla: e.target.value.slice(0, 6) })} /></label>
+      <label>CNPJ do órgão (14 dígitos)<input value={v.orgao_cnpj} onChange={(e) => setV({ ...v, orgao_cnpj: e.target.value.replace(/\D/g, "").slice(0, 14) })} /></label>
+      <label>Órgão de destino<input value={v.destino_nome} onChange={(e) => setV({ ...v, destino_nome: e.target.value })} /></label>
+      <label>Destino municipal ou estadual
+        <select value={v.destino_tipo} onChange={(e) => setV({ ...v, destino_tipo: e.target.value })}><option value="M">M – Municipal</option><option value="E">E – Estadual</option></select></label>
+      <label>Tipo de atendimento (campo apa_tipate — confira no APAC Magnético)<input value={v.tipo_atendimento} onChange={(e) => setV({ ...v, tipo_atendimento: e.target.value.replace(/\D/g, "").slice(0, 2) })} /></label>
       <button className="primario" onClick={salvar}>Salvar parâmetros</button>
     </section>
   );
