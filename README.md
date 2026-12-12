@@ -1,2 +1,31 @@
-# apac-sisreg
-APAC SISREG CONVERTE
+# APAC · Central de Regulação de Três Lagoas
+
+Transforma os agendamentos do SISREG em **Laudos APAC** (Laudo de Solicitação/Autorização), para o médico autorizador
+conferir, autorizar e informar o número da APAC.
+
+## Fluxo
+1. **Robô** (1x por dia e no botão "Buscar no SISREG agora"): lê na API do SISREG (`marcacao-ambulatorial-ms-tres-lagoas`)
+   os agendamentos dos procedimentos configurados em *Cadastros → Procedimentos que geram APAC*, a partir da data configurada,
+   e cria/atualiza uma APAC por solicitação (código SISREG).
+2. **Revisar** (operador): confere o laudo, corrige o que faltar (raça/cor, CNS do médico solicitante…) e envia ao médico.
+   As correções ficam em `ajustes` e vencem o que vem do SISREG nas próximas leituras.
+3. **Autorizar** (médico): autoriza (número digitado ou próximo da faixa cadastrada, com dígito verificador), nega ou devolve.
+4. **Autorizadas**: imprime os laudos em PDF (formulário oficial preenchido) e baixa planilha.
+
+Agendamento cancelado no SISREG: a APAC não decidida vira "cancelada"; a já autorizada fica marcada "cancelado no SISREG".
+
+## O que o SISREG não envia
+- Raça/cor → padrão configurável (99 = sem informação), corrigível na revisão.
+- CNS do profissional solicitante → cadastro de médicos (CRM → CNS), feito uma vez por médico.
+- Código IBGE → buscado na API oficial do IBGE (cache na tabela `municipios_ibge`).
+
+## Tecnologia
+- Site: Vite + React (cores em hex e build es2019 por causa do Chrome 109 do Windows 7).
+- API: uma função Node na Vercel (`server/index.ts`, rotas por `/api?r=<rota>`), empacotada por `build-api.mjs`
+  (Build Output API v3, com o robô diário em `crons`).
+- Banco: Neon (projeto "APAC SISREG"), esquema em `db/schema.sql`.
+- PDF: `src/pdf.ts` preenche o formulário oficial enviado em *Cadastros → Modelo do laudo APAC* (pdf-lib, no navegador).
+
+## Variáveis de ambiente (Vercel)
+`DATABASE_URL`, `AUTH_SECRET`, `CRON_SECRET`, `SETUP_TOKEN` (código da 1ª instalação),
+`SISREG_USUARIO`, `SISREG_SENHA` (mesma credencial da API do SISREG usada no portal da regulação).
