@@ -5,6 +5,7 @@ import { abrirPdf, gerarLaudos } from "./pdf";
 import { Configuracoes, MinhaConta } from "./Configuracoes";
 import { EditorApac } from "./EditorApac";
 import { Faturamento } from "./Faturamento";
+import { Raca } from "./Raca";
 
 type Ctx = { eu: Usuario; cad: Cadastros; recarregarCad: () => Promise<void>; aviso: (t: string, erro?: boolean) => void };
 export const AppCtx = createContext<Ctx>(null as unknown as Ctx);
@@ -107,7 +108,7 @@ export function TrocarSenha({ pronto, obrigatoria }: { pronto: () => void; obrig
 }
 
 // ------------------------------------------------------------
-type Aba = "revisar" | "autorizar" | "autorizadas" | "faturamento" | "todas" | "config" | "conta";
+type Aba = "revisar" | "autorizar" | "autorizadas" | "faturamento" | "raca" | "todas" | "config" | "conta";
 
 function Principal({ eu, sair, recarregarEu }: { eu: Usuario; sair: () => void; recarregarEu: () => Promise<void> }) {
   const [cad, setCad] = useState<Cadastros | null>(null);
@@ -117,7 +118,7 @@ function Principal({ eu, sair, recarregarEu }: { eu: Usuario; sair: () => void; 
     if (eu.papel !== "medico") a.push({ id: "revisar", nome: "1. Revisar" });
     if (eu.papel !== "operador") a.push({ id: "autorizar", nome: "2. Autorizar" });
     a.push({ id: "autorizadas", nome: "3. Autorizadas" });
-    if (eu.papel !== "medico") a.push({ id: "faturamento", nome: "4. Encerrar e exportar" });
+    if (eu.papel !== "medico") a.push({ id: "faturamento", nome: "4. Encerrar e exportar" }, { id: "raca", nome: "Raça (SISREG)" });
     a.push({ id: "todas", nome: "Buscar" }, { id: "config", nome: "Cadastros" }, { id: "conta", nome: "Minha conta" });
     return a;
   }, [eu.papel]);
@@ -140,6 +141,7 @@ function Principal({ eu, sair, recarregarEu }: { eu: Usuario; sair: () => void; 
         {aba === "autorizar" && <Lista modo="autorizar" />}
         {aba === "autorizadas" && <Lista modo="autorizadas" />}
         {aba === "faturamento" && <Faturamento />}
+        {aba === "raca" && <Raca />}
         {aba === "todas" && <Lista modo="todas" />}
         {aba === "config" && <Configuracoes />}
         {aba === "conta" && <MinhaConta recarregarEu={recarregarEu} />}

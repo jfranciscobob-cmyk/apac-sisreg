@@ -547,6 +547,36 @@ async function rota(r: string, req: Req, res: ServerResponse) {
     await evento(null, eu.id, "oci_salva", { codigo: cod });
     return enviar(res, 200, { ok: true });
   }
+  // --- raça/cor a partir do SISREG (coletor roda dentro do SISREG; aqui só entra/sai texto) ---
+  if (r === "raca-pendentes") {
+    exigir(u, "operador");
+    const linhas = await sql`SELECT coalesce(nullif(sisreg->'paciente'->>'cns',''), sisreg->'paciente'->>'cpf') AS id,
+        min(paciente_nome) AS nome, count(*)::int AS apacs
+      FROM apacs
+      WHERE status IN ('a_revisar','pronta') AND coalesce(ajustes->>'raca','') = ''
+        AND coalesce(nullif(sisreg->'paciente'->>'cns',''), sisreg->'paciente'->>'cpf') IS NOT NULL
+      GROUP BY 1 ORDER BY 2`;
+    return enviar(res, 200, { lista: linhas });
+  }
+  if (r === "raca-gravar") {
+    const eu = exigir(u, "operador");
+    let itens = corpo.itens as { id?: string; raca?: string; etnia?: string }[] | undefined;
+    if (!itens && typeof corpo.texto === "string") { try { itens = JSON.parse(corpo.texto); } catch { throw new Erro(400, "Texto do coletor inválido — copie de novo do SISREG."); } }
+    if (!Array.isArray(itens)) throw new Erro(400, "Cole o resultado do coletor.");
+    let gravadas = 0, pacientes = 0; const semRaca: string[] = [];
+    for (const it of itens) {
+      const id = String(it.id ?? "").replace(/\D/g, "");
+      const raca = String(it.raca ?? "").replace(/\D/g, "");
+      if (!id) continue;
+      if (!["01", "02", "03", "04", "05"].includes(raca)) { semRaca.push(id); continue; }
+      const etnia = raca === "05" ? String(it.etnia ?? "").trim() : "";
+      const r2 = await sql`UPDATE apacs SET ajustes = jsonb_strip_nulls(ajustes || ${JSON.stringify({ raca, ...(etnia && /^\d{3,4}$/.test(etnia) ? { etnia } : {}) })}::jsonb), atualizado_em = now()
+        WHERE status IN ('a_revisar','pronta') AND coalesce(ajustes->>'raca','') = ''
+          AND coalesce(nullif(sisreg->'paciente'->>'cns',''), sisreg->'paciente'->>'cpf') = ${id} RETURNING id`;
+      if (r2.length) { pacientes++; gravadas += r2.length; for (const a of r2) await evento((a as { id: number }).id, eu.id, "raca_do_sisreg", { raca, etnia: etnia || null }); }
+    }
+    return enviar(res, 200, { pacientes, gravadas, sem_raca: semRaca.length });
+  }
   if (r === "apac-negar") {
     const eu = exigir(u, "medico");
     const motivo = String(corpo.motivo ?? "").trim();

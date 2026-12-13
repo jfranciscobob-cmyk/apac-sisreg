@@ -42,3 +42,12 @@ Agendamento cancelado no SISREG: a APAC não decidida vira "cancelada"; a já au
 ## Variáveis de ambiente (Vercel)
 `DATABASE_URL`, `AUTH_SECRET`, `CRON_SECRET`, `SETUP_TOKEN` (código da 1ª instalação),
 `SISREG_USUARIO`, `SISREG_SENHA` (mesma credencial da API do SISREG usada no portal da regulação).
+
+## Raça/cor a partir do SISREG (coletor)
+O SISREG tem a raça/cor mas não a envia pela API, e a página dele tem CSP `connect-src` que bloqueia
+qualquer chamada ao sistema APAC. Por isso a raça é trazida por um **coletor** (bookmarklet, `coletor/coletor-raca.src.js`)
+que roda dentro da sessão logada do SISREG: lê a ficha de cada paciente em `cgi-bin/cadweb50` (etapa DETALHAR),
+extrai Raça/Etnia e devolve um JSON `[{id,raca,etnia}]`. O operador cola esse JSON na aba "Raça (SISREG)"
+(`raca-gravar`), que mapeia o nome da raça para o código SIGTAP (BRANCA 01, PRETA 02, PARDA 03, AMARELA 04,
+INDÍGENA 05) e grava em `ajustes.raca` de todas as APACs pendentes daquele CNS/CPF. Nenhuma chamada cruza as
+origens: só entra e sai texto. Etnia de indígena fica como pendência (a APAC exige o código de 4 dígitos).
