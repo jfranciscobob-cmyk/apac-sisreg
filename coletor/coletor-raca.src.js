@@ -53,7 +53,7 @@
   w.focus();
 
   $("go").onclick = async function () {
-    var ids = ($("in").value.match(/\d{11}|\d{15}/g) || []);
+    var ids = ($("in").value.match(/\d{15}|\d{11}/g) || []); // 15 (CNS) antes de 11 (CPF): senão corta o CNS
     var vistos = {}, lista = [];
     ids.forEach(function (x) { if (!vistos[x]) { vistos[x] = 1; lista.push(x); } });
     if (!lista.length) { $("st").textContent = "nenhum CNS/CPF válido (11 ou 15 dígitos)"; return; }
