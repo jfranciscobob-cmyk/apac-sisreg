@@ -8,8 +8,8 @@
   var R = { BRANCA: "01", PRETA: "02", PARDA: "03", AMARELA: "04", INDIGENA: "05" };
 
   async function lerFicha(id) {
-    // Replica exatamente o "Pesquisar" da consulta geral: etapa vazio + btn_pesquisar=Pesquisar.
-    var body = new URLSearchParams({ nu_cns: id, nome_paciente: "", nome_mae: "", dt_nascimento: "", uf_nasc: "", mun_nasc: "", uf_res: "", mun_res: "", sexo: "", btn_pesquisar: "Pesquisar", etapa: "", url: "", standalone: "1" });
+    // Replica o que pesquisarPaciente() faz para um CNS: etapa=DETALHAR + submit do form (sem os botões).
+    var body = new URLSearchParams({ nu_cns: id, nome_paciente: "", nome_mae: "", dt_nascimento: "", uf_nasc: "", mun_nasc: "", uf_res: "", mun_res: "", sexo: "", etapa: "DETALHAR", url: "", standalone: "1" });
     var t = await fetch(ORIGEM + "/cgi-bin/cadweb50?standalone=1", { method: "POST", credentials: "include", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body }).then(function (r) { return r.text(); });
     var d = new DOMParser().parseFromString(t, "text/html");
     var map = {}, rows = [].slice.call(d.querySelectorAll("table.table_listagem tr"));
