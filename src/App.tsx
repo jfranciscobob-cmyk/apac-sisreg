@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { api, ErroApi, type Apac, type Cadastros, type Usuario } from "./api";
+import { api, ErroApi, type Apac, type Cadastros, type Filtros, type Usuario } from "./api";
 import { laudoFinal, pendencias, dataBR, conferirNumeroApac, exigeCpf, quintoDigitoExigido, datasProcedimentos, documentoPaciente, type Laudo, type Contexto } from "../shared/laudo";
 import { abrirPdf, gerarLaudos } from "./pdf";
 import { Configuracoes, MinhaConta } from "./Configuracoes";
@@ -187,6 +187,10 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
   const [busca, setBusca] = useState("");
   const [mes, setMes] = useState("");
   const [filtro, setFiltro] = useState<"todas" | "pendencia" | "ok">("todas");
+  const [proc, setProc] = useState("");
+  const [medico, setMedico] = useState("");
+  const [exec, setExec] = useState("");
+  const [filtros, setFiltros] = useState<Filtros | null>(null);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [aberta, setAberta] = useState<number | null>(null);
   const [lote, setLote] = useState(false);
@@ -199,13 +203,17 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
       if (status) p.status = status;
       if (busca.trim()) p.q = busca.trim();
       if (mes) p.mes = mes;
+      if (proc) p.proc = proc;
+      if (medico) p.medico = medico;
+      if (exec) p.exec = exec;
       const r = await api<{ apacs: Apac[]; contagem: typeof contagem }>("apacs", undefined, p);
       setItens(r.apacs); setContagem(r.contagem); setSel(new Set());
     } catch (e) { aviso((e as Error).message, true); }
     setCarregando(false);
-  }, [status, busca, mes, aviso]);
+  }, [status, busca, mes, proc, medico, exec, aviso]);
   useEffect(() => { const t = setTimeout(carregar, busca ? 400 : 0); return () => clearTimeout(t); }, [carregar, busca]);
   useEffect(() => { const f = () => carregar(); window.addEventListener("apac-recarregar", f); return () => window.removeEventListener("apac-recarregar", f); }, [carregar]);
+  useEffect(() => { api<Filtros>("apacs-filtros", undefined, status ? { status } : {}).then(setFiltros).catch(() => {}); }, [status, itens.length]);
 
   const comLaudo = useMemo(() => itens.map((a) => { const l = laudoDe(a, cad); return { a, l, p: pendenciasDe(a, l, cad) }; }), [itens, cad]);
   const visiveis = comLaudo.filter((x) => filtro === "todas" ? true : filtro === "pendencia" ? x.p.some((p) => p.grave) : !x.p.some((p) => p.grave));
@@ -225,6 +233,23 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
         <h2>{({ revisar: "Revisar laudos gerados do SISREG", autorizar: "Laudos prontos para o médico autorizar", autorizadas: "APACs autorizadas", todas: "Buscar em todas as APACs" })[modo]}</h2>
         <input placeholder="Nome, CNS, código SISREG ou nº APAC" value={busca} onChange={(e) => setBusca(e.target.value)} />
         <label className="inline">Mês do agendamento <input type="month" value={mes} onChange={(e) => setMes(e.target.value)} /></label>
+        {filtros && (
+          <>
+            <select value={proc} onChange={(e) => setProc(e.target.value)} title="Procedimento">
+              <option value="">Todos os procedimentos</option>
+              {filtros.procedimentos.map((x) => <option key={x.codigo} value={x.codigo}>{x.codigo} {x.nome ? "– " + x.nome : ""} ({x.n})</option>)}
+            </select>
+            <select value={medico} onChange={(e) => setMedico(e.target.value)} title="Médico solicitante">
+              <option value="">Todos os solicitantes</option>
+              {filtros.medicos.map((x) => <option key={x.nome} value={x.nome}>{x.nome}{x.eh_medico === false ? " (não médico)" : ""} ({x.n})</option>)}
+            </select>
+            <select value={exec} onChange={(e) => setExec(e.target.value)} title="Executante">
+              <option value="">Todos os executantes</option>
+              {filtros.executantes.map((x) => <option key={x.cnes} value={x.cnes}>{x.nome ?? x.cnes} ({x.n})</option>)}
+            </select>
+            {(proc || medico || exec) && <button className="link" onClick={() => { setProc(""); setMedico(""); setExec(""); }}>limpar filtros</button>}
+          </>
+        )}
         {modo !== "autorizadas" && modo !== "todas" && (
           <select value={filtro} onChange={(e) => setFiltro(e.target.value as typeof filtro)}>
             <option value="todas">Todas</option><option value="pendencia">Com pendência</option><option value="ok">Sem pendência</option>

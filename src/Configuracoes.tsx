@@ -127,16 +127,16 @@ function Ocis({ admin }: { admin: boolean }) {
 
 function Profissionais() {
   const { cad, recarregarCad, aviso } = useApp();
-  const vazio = { id: 0, crm: "", cpf: "", nome: "", cns: "", cbo: "" };
+  const vazio = { id: 0, crm: "", cpf: "", nome: "", cns: "", cbo: "", eh_medico: true };
   const [f, setF] = useState(vazio);
   return (
     <section className="painel">
-      <h2>Médicos (CNS e CBO)</h2>
+      <h2>Profissionais solicitantes/executantes (CNS, CBO e tipo)</h2>
       <p className="mudo">O SISREG traz o CRM do médico solicitante e só o nome do executante — nenhum dos dois com CNS. Cadastre uma vez por médico
         (o solicitante é achado pelo CRM; o executante pelo nome exatamente como vem no SISREG).</p>
-      <table><thead><tr><th>Nome</th><th>CRM</th><th>CNS</th><th>CBO</th><th></th></tr></thead><tbody>
-        {cad.profissionais.map((p) => <tr key={p.id}><td>{p.nome}</td><td>{p.crm ?? "—"}</td><td>{p.cns ?? <span className="txt-erro">sem CNS</span>}</td><td>{p.cbo ?? "—"}</td>
-          <td><button className="link" onClick={() => setF({ id: p.id, crm: p.crm ?? "", cpf: p.cpf ?? "", nome: p.nome, cns: p.cns ?? "", cbo: p.cbo ?? "" })}>editar</button></td></tr>)}
+      <table><thead><tr><th>Nome</th><th>CRM</th><th>CNS</th><th>CBO</th><th>Médico?</th><th></th></tr></thead><tbody>
+        {cad.profissionais.map((p) => <tr key={p.id}><td>{p.nome}</td><td>{p.crm ?? "—"}</td><td>{p.cns ?? <span className="txt-erro">sem CNS</span>}</td><td>{p.cbo ?? "—"}</td><td>{p.eh_medico ? "médico" : "não médico"}</td>
+          <td><button className="link" onClick={() => setF({ id: p.id, crm: p.crm ?? "", cpf: p.cpf ?? "", nome: p.nome, cns: p.cns ?? "", cbo: p.cbo ?? "", eh_medico: p.eh_medico })}>editar</button></td></tr>)}
       </tbody></table>
       <form className="linha-form" onSubmit={async (e) => {
         e.preventDefault();
@@ -146,7 +146,8 @@ function Profissionais() {
         <input placeholder="CRM (só números)" value={f.crm} onChange={(e) => setF({ ...f, crm: e.target.value.replace(/\D/g, "") })} />
         <input placeholder="CNS (15 dígitos)" value={f.cns} onChange={(e) => setF({ ...f, cns: e.target.value.replace(/\D/g, "").slice(0, 15) })} />
         <input placeholder="CBO (ex.: 225320)" value={f.cbo} onChange={(e) => setF({ ...f, cbo: e.target.value.replace(/\D/g, "").slice(0, 6) })} />
-        <button className="primario">{f.id ? "Salvar alteração" : "Incluir médico"}</button>
+        <label className="inline"><input type="checkbox" checked={f.eh_medico} onChange={(e) => setF({ ...f, eh_medico: e.target.checked })} /> é médico</label>
+        <button className="primario">{f.id ? "Salvar alteração" : "Incluir profissional"}</button>
         {f.id ? <button type="button" onClick={() => setF(vazio)}>Cancelar</button> : null}
       </form>
     </section>

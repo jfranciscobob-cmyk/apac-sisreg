@@ -257,10 +257,40 @@ async function rota(r: string, req: Req, res: ServerResponse) {
       if (d.length >= 6) { params.push(d); conds.push(`(upper(paciente_nome) LIKE $${iNome} OR codigo_solicitacao = $${params.length} OR paciente_cns = $${params.length} OR numero_apac = $${params.length})`); }
       else conds.push(`upper(paciente_nome) LIKE $${iNome}`);
     }
+    const proc = q.get("proc");
+    if (proc) { params.push(proc); conds.push(`procedimento = $${params.length}`); }
+    const medico = q.get("medico");
+    if (medico) { params.push(medico); conds.push(`sisreg->'medico'->>'nome' = $${params.length}`); }
+    const exec = q.get("exec");
+    if (exec) { params.push(exec); conds.push(`sisreg->'executante'->>'cnes' = $${params.length}`); }
     const where = conds.length ? "WHERE " + conds.join(" AND ") : "";
     const linhas = await sql.query(`SELECT ${LIST_COLS} FROM apacs ${where} ORDER BY data_marcacao NULLS LAST, id LIMIT 800`, params);
     const contagem = await sql`SELECT status, count(*)::int AS n, count(*) FILTER (WHERE cancelada_sisreg)::int AS canc FROM apacs GROUP BY status`;
     return enviar(res, 200, { apacs: linhas, contagem });
+  }
+  if (r === "apacs-filtros") {
+    exigir(u);
+    const status = q.get("status");
+    const cond = status ? sql`WHERE status = ANY(${status.split(",")}) AND` : sql`WHERE`;
+    const procedimentos = await sql`SELECT procedimento AS codigo, min(sisreg->'procedimentos'->0->>'nome') AS nome, count(*)::int AS n
+      FROM apacs ${cond} procedimento IS NOT NULL GROUP BY procedimento ORDER BY n DESC`;
+    const medicos = await sql`SELECT sisreg->'medico'->>'nome' AS nome, sisreg->'medico'->>'crm' AS crm, count(*)::int AS n
+      FROM apacs ${cond} sisreg->'medico'->>'nome' IS NOT NULL GROUP BY 1, 2 ORDER BY 1`;
+    const executantes = await sql`SELECT sisreg->'executante'->>'cnes' AS cnes, min(sisreg->'executante'->>'nome') AS nome, count(*)::int AS n
+      FROM apacs ${cond} sisreg->'executante'->>'cnes' IS NOT NULL GROUP BY 1 ORDER BY 2`;
+    const profs = await sql`SELECT crm, cpf, nome, eh_medico FROM profissionais`;
+    const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().trim();
+    const porCrm = new Map<string, boolean>(); const porNome = new Map<string, boolean>();
+    for (const p of profs as { crm: string | null; nome: string; eh_medico: boolean }[]) {
+      if (p.crm) porCrm.set(p.crm.replace(/\D/g, ""), p.eh_medico);
+      porNome.set(norm(p.nome), p.eh_medico);
+    }
+    const medicosClass = (medicos as { nome: string; crm: string | null; n: number }[]).map((m) => {
+      const c = m.crm ? porCrm.get(m.crm.replace(/\D/g, "")) : undefined;
+      const eh = c !== undefined ? c : porNome.get(norm(m.nome ?? ""));
+      return { ...m, eh_medico: eh === undefined ? null : eh };
+    });
+    return enviar(res, 200, { procedimentos, medicos: medicosClass, executantes });
   }
   if (r === "apac") {
     exigir(u);
@@ -644,11 +674,12 @@ async function rota(r: string, req: Req, res: ServerResponse) {
     if (!crm && !cpf && !corpo.so_nome) throw new Erro(400, "Informe o CRM ou o CPF do profissional.");
     if (cns && cns.length !== 15) throw new Erro(400, "O CNS tem 15 dígitos.");
     const cbo = String(corpo.cbo ?? "").replace(/\D/g, "") || null;
-    if (corpo.id) await sql`UPDATE profissionais SET crm = ${crm}, cpf = ${cpf}, nome = ${String(corpo.nome).trim()}, cns = ${cns}, cbo = ${cbo}, atualizado_em = now() WHERE id = ${Number(corpo.id)}`;
+    const ehMedico = corpo.eh_medico !== false;
+    if (corpo.id) await sql`UPDATE profissionais SET crm = ${crm}, cpf = ${cpf}, nome = ${String(corpo.nome).trim()}, cns = ${cns}, cbo = ${cbo}, eh_medico = ${ehMedico}, atualizado_em = now() WHERE id = ${Number(corpo.id)}`;
     else {
       const [ex] = await sql`SELECT id FROM profissionais WHERE (crm IS NOT NULL AND crm = ${crm}) OR (cpf IS NOT NULL AND cpf = ${cpf}) LIMIT 1`;
-      if (ex) await sql`UPDATE profissionais SET crm = coalesce(${crm}, crm), cpf = coalesce(${cpf}, cpf), nome = ${String(corpo.nome).trim()}, cns = ${cns}, cbo = coalesce(${cbo}, cbo), atualizado_em = now() WHERE id = ${(ex as { id: number }).id}`;
-      else await sql`INSERT INTO profissionais (crm, cpf, nome, cns, cbo) VALUES (${crm}, ${cpf}, ${String(corpo.nome).trim()}, ${cns}, ${cbo})`;
+      if (ex) await sql`UPDATE profissionais SET crm = coalesce(${crm}, crm), cpf = coalesce(${cpf}, cpf), nome = ${String(corpo.nome).trim()}, cns = ${cns}, cbo = coalesce(${cbo}, cbo), eh_medico = ${ehMedico}, atualizado_em = now() WHERE id = ${(ex as { id: number }).id}`;
+      else await sql`INSERT INTO profissionais (crm, cpf, nome, cns, cbo, eh_medico) VALUES (${crm}, ${cpf}, ${String(corpo.nome).trim()}, ${cns}, ${cbo}, ${ehMedico})`;
     }
     await evento(null, eu.id, "profissional_salvo", { crm });
     return enviar(res, 200, { ok: true });

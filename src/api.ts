@@ -17,7 +17,7 @@ export type Apac = {
 export type Cadastros = {
   procedimentos: { sigtap: string; nome: string; ativo: boolean; quantidade: number; servico: string | null; classificacao: string | null; observacao: string | null;
     quinto_digito: string | null; cbo: string | null; exige_cpf: boolean }[];
-  profissionais: { id: number; crm: string | null; cpf: string | null; nome: string; cns: string | null; cbo: string | null }[];
+  profissionais: { id: number; crm: string | null; cpf: string | null; nome: string; cns: string | null; cbo: string | null; eh_medico: boolean }[];
   ocis: ConfigOci[];
   configuracao: Record<string, unknown>;
   faixas: { id: number; descricao: string; inicio: string; fim: string; proximo: string; ativa: boolean; restantes: string }[];
@@ -41,3 +41,9 @@ export async function api<T = any>(rota: string, corpo?: unknown, params?: Recor
   if (!res.ok) throw new ErroApi(res.status, j?.erro ?? `Erro ${res.status}`);
   return j as T;
 }
+
+export type Filtros = {
+  procedimentos: { codigo: string; nome: string | null; n: number }[];
+  medicos: { nome: string; crm: string | null; n: number; eh_medico: boolean | null }[];
+  executantes: { cnes: string; nome: string | null; n: number }[];
+};
