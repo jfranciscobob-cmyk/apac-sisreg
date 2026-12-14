@@ -12,7 +12,9 @@ export const AppCtx = createContext<Ctx>(null as unknown as Ctx);
 export const useApp = () => useContext(AppCtx);
 
 export function ctxDe(a: Pick<Apac, "tipo" | "oci_codigo" | "extras">, cad: Cadastros): Contexto {
+  const s = (k: string) => String(cad.configuracao[k] ?? "");
   return { procs: cad.procedimentos, profs: cad.profissionais, ocis: cad.ocis, racaPadrao: String(cad.configuracao.raca_padrao ?? ""),
+    enderecoRef: { tipo: s("end_ref_tipo"), logradouro: s("end_ref_logradouro"), numero: s("end_ref_numero"), bairro: s("end_ref_bairro"), cep: s("end_ref_cep") },
     tipo: a.tipo, oci_codigo: a.oci_codigo, extras: a.extras ?? [] };
 }
 export function laudoDe(a: Apac, cad: Cadastros): Laudo {

@@ -160,7 +160,8 @@ function Parametros() {
   const txt = (k: string) => String(c[k] ?? "");
   const [v, setV] = useState({ orgao_emissor: txt("orgao_emissor"), data_inicial_busca: txt("data_inicial_busca"), validade_meses: Number(c.validade_meses ?? 3),
     raca_padrao: txt("raca_padrao"), uf: txt("uf") || "50", orgao_nome: txt("orgao_nome"), orgao_sigla: txt("orgao_sigla"), orgao_cnpj: txt("orgao_cnpj"),
-    destino_nome: txt("destino_nome"), destino_tipo: txt("destino_tipo") || "M", tipo_atendimento: txt("tipo_atendimento") || "00", motivo_saida_padrao: txt("motivo_saida_padrao") || "12" });
+    destino_nome: txt("destino_nome"), destino_tipo: txt("destino_tipo") || "M", tipo_atendimento: txt("tipo_atendimento") || "00", motivo_saida_padrao: txt("motivo_saida_padrao") || "12",
+    end_ref_tipo: txt("end_ref_tipo") || "RUA", end_ref_logradouro: txt("end_ref_logradouro"), end_ref_numero: txt("end_ref_numero") || "S/N", end_ref_bairro: txt("end_ref_bairro"), end_ref_cep: txt("end_ref_cep") });
   const salvar = async () => {
     try { for (const [chave, valor] of Object.entries(v)) await api("config-salvar", { chave, valor }); await recarregarCad(); aviso("Parâmetros salvos."); }
     catch (e) { aviso((e as Error).message, true); }
@@ -187,6 +188,13 @@ function Parametros() {
       <label>Destino municipal ou estadual
         <select value={v.destino_tipo} onChange={(e) => setV({ ...v, destino_tipo: e.target.value })}><option value="M">M – Municipal</option><option value="E">E – Estadual</option></select></label>
       <label>Tipo de atendimento (campo apa_tipate — confira no APAC Magnético)<input value={v.tipo_atendimento} onChange={(e) => setV({ ...v, tipo_atendimento: e.target.value.replace(/\D/g, "").slice(0, 2) })} /></label>
+      <h3>Endereço de referência (pacientes sem endereço fixo)</h3>
+      <p className="mudo">Usado quando o paciente é marcado como "sem endereço fixo" (situação de rua, cigano ou nômade). Em geral, o endereço da UBS/estabelecimento de referência.</p>
+      <label>Tipo de logradouro<input value={v.end_ref_tipo} onChange={(e) => setV({ ...v, end_ref_tipo: e.target.value.toUpperCase() })} /></label>
+      <label>Logradouro<input value={v.end_ref_logradouro} onChange={(e) => setV({ ...v, end_ref_logradouro: e.target.value })} /></label>
+      <label>Número<input value={v.end_ref_numero} onChange={(e) => setV({ ...v, end_ref_numero: e.target.value })} /></label>
+      <label>Bairro<input value={v.end_ref_bairro} onChange={(e) => setV({ ...v, end_ref_bairro: e.target.value })} /></label>
+      <label>CEP (8 dígitos)<input value={v.end_ref_cep} onChange={(e) => setV({ ...v, end_ref_cep: e.target.value.replace(/\D/g, "").slice(0, 8) })} /></label>
       <button className="primario" onClick={salvar}>Salvar parâmetros</button>
     </section>
   );

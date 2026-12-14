@@ -162,7 +162,9 @@ async function contexto(): Promise<{ ctx: Omit<Contexto, "tipo" | "oci_codigo" |
     sql`SELECT * FROM procedimentos_apac`, sql`SELECT * FROM profissionais`, sql`SELECT * FROM ocis`, sql`SELECT chave, valor FROM configuracao`,
   ]);
   const cfg = Object.fromEntries(cfgL.map((c) => [(c as { chave: string }).chave, (c as { valor: unknown }).valor]));
-  return { ctx: { procs: procs as never, profs: profs as never, ocis: ocis as never, racaPadrao: String(cfg.raca_padrao ?? "") }, cfg };
+  const s = (k: string) => String(cfg[k] ?? "");
+  return { ctx: { procs: procs as never, profs: profs as never, ocis: ocis as never, racaPadrao: String(cfg.raca_padrao ?? ""),
+    enderecoRef: { tipo: s("end_ref_tipo"), logradouro: s("end_ref_logradouro"), numero: s("end_ref_numero"), bairro: s("end_ref_bairro"), cep: s("end_ref_cep") } }, cfg };
 }
 type LinhaApac = {
   id: number; status: string; tipo: "simples" | "oci"; oci_codigo: string | null; sisreg: DadosSisreg; ajustes: Record<string, unknown>;
@@ -727,7 +729,8 @@ async function rota(r: string, req: Req, res: ServerResponse) {
     const eu = exigir(u, "admin");
     const chave = String(corpo.chave);
     if (!["orgao_emissor", "data_inicial_busca", "validade_meses", "raca_padrao", "uf", "orgao_nome", "orgao_sigla",
-      "orgao_cnpj", "destino_nome", "destino_tipo", "tipo_atendimento", "motivo_saida_padrao"].includes(chave)) throw new Erro(400, "Configuração inválida.");
+      "orgao_cnpj", "destino_nome", "destino_tipo", "tipo_atendimento", "motivo_saida_padrao",
+      "end_ref_tipo", "end_ref_logradouro", "end_ref_numero", "end_ref_bairro", "end_ref_cep"].includes(chave)) throw new Erro(400, "Configuração inválida.");
     await sql`INSERT INTO configuracao (chave, valor) VALUES (${chave}, ${JSON.stringify(corpo.valor)}) ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor`;
     await evento(null, eu.id, "configuracao", { chave, valor: corpo.valor });
     return enviar(res, 200, { ok: true });

@@ -185,13 +185,16 @@ export function EditorApac({ id, fechar }: { id: number; fechar: (mudou: boolean
               })}
               {g === "Paciente" && (
                 <>
-                  <label>Paciente em situação de rua?
+                  <label title="Situação de rua, cigano ou nômade — dispensados de endereço de domicílio (Cartão SUS, art. 23, §1º)">Sem endereço fixo (situação de rua, cigano ou nômade)?
                     <select disabled={!editavel} value={form.situacao_rua} onChange={(e) => set("situacao_rua", e.target.value)}><option value="N">Não</option><option value="S">Sim</option></select>
                   </label>
                   <label>Pessoa sem CPF/registro civil?
                     <select disabled={!editavel} value={form.sem_cpf} onChange={(e) => set("sem_cpf", e.target.value)}><option value="N">Não</option><option value="S">Sim</option></select>
                   </label>
                 </>
+              )}
+              {g === "Endereço" && form.situacao_rua === "S" && (
+                <div className="cheio alerta">Paciente sem endereço fixo: usa o endereço do estabelecimento de referência (configure em Configurações → Parâmetros). Logradouro, número, bairro e CEP não são exigidos.</div>
               )}
               {g === "Procedimento" && (
                 <>

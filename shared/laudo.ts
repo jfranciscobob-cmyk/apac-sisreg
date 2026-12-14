@@ -63,6 +63,8 @@ export type Profissional = { id?: number; crm?: string | null; cpf?: string | nu
 export type Contexto = {
   procs: ConfigProc[]; profs: Profissional[]; ocis: ConfigOci[];
   racaPadrao?: string;
+  // endereço do estabelecimento de referência, usado para pacientes sem endereço fixo (situação de rua, cigano, nômade)
+  enderecoRef?: { tipo?: string; logradouro?: string; numero?: string; bairro?: string; cep?: string };
   tipo?: "simples" | "oci"; oci_codigo?: string | null;
   extras?: DadosSisreg[]; // agendamentos do mesmo paciente juntados nesta APAC (OCI)
 };
@@ -258,6 +260,16 @@ export function laudoFinal(s: DadosSisreg, ajustes: Partial<Laudo> | null | unde
     if (k === "secundarios" && ctx.tipo === "oci" && !Array.isArray(v)) continue;
     (out as Record<string, unknown>)[k] = v;
   }
+  // Paciente sem endereço fixo (situação de rua, cigano, nômade): usa o endereço do estabelecimento de referência,
+  // sem sobrescrever o que já estiver preenchido. Município/UF/IBGE continuam vindo do atendimento.
+  if (out.situacao_rua === "S") {
+    const r = ctx.enderecoRef ?? {};
+    if (!t(out.end_tipo)) out.end_tipo = t(r.tipo);
+    if (!t(out.end_logradouro)) out.end_logradouro = t(r.logradouro);
+    if (!t(out.end_numero)) out.end_numero = t(r.numero) || "S/N";
+    if (!t(out.end_bairro)) out.end_bairro = t(r.bairro);
+    if (!dig(out.cep)) out.cep = dig(r.cep);
+  }
   return out;
 }
 
@@ -271,8 +283,12 @@ export type Pendencia = { campo: keyof Laudo | "oci"; rotulo: string; grave: boo
 
 export function pendencias(l: Laudo, ctx: Pick<Contexto, "procs" | "ocis" | "tipo" | "oci_codigo">): Pendencia[] {
   const out: Pendencia[] = [];
+  // Sem endereço fixo (situação de rua/cigano/nômade): dispensado de endereço de domicílio (Cartão SUS, art. 23, §1º).
+  const semEndereco = l.situacao_rua === "S";
+  const pulaEndereco = new Set(["end_logradouro", "end_numero", "end_bairro", "cep"]);
   for (const c of CAMPOS_LAUDO) {
     if (!c.obrigatorio) continue;
+    if (semEndereco && pulaEndereco.has(c.campo as string)) continue;
     const v = (l as Record<string, unknown>)[c.campo];
     if (v === undefined || v === null || String(v).trim() === "") out.push({ campo: c.campo, rotulo: c.rotulo, grave: true });
   }
