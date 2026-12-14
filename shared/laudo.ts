@@ -145,9 +145,18 @@ export function acharProfissional(lista: Profissional[], crm?: string | null, cp
   const kc = dig(crm), kp = dig(cpf);
   return lista.find((p) => (kc && dig(p.crm) === kc) || (kp && dig(p.cpf) === kp)) ?? null;
 }
+/** Acha o profissional pelo nome. Primeiro exato; depois tolerante à abreviação do SISREG:
+ *  o nome informado é subsequência (em ordem, por palavra) de exatamente UM nome do cadastro. */
 export function acharProfissionalPorNome(lista: Profissional[], nome?: string | null) {
   const n = semAcento(t(nome));
-  return n ? lista.find((p) => semAcento(p.nome) === n) ?? null : null;
+  if (!n) return null;
+  const exato = lista.find((p) => semAcento(p.nome) === n);
+  if (exato) return exato;
+  const toks = n.split(" ").filter(Boolean);
+  if (toks.length < 2) return null; // nome curto demais: não arrisca
+  const subseq = (a: string[], b: string[]) => { let i = 0; for (const w of b) { if (i < a.length && a[i] === w) i++; } return i === a.length; };
+  const cand = lista.filter((p) => subseq(toks, semAcento(p.nome).split(" ").filter(Boolean)));
+  return cand.length === 1 ? cand[0] : null;
 }
 
 /** APAC do programa (5º dígito 7): toda OCI e os procedimentos configurados com 5º dígito 7 (ex.: SADT por imagem, atributo 065). */
@@ -185,7 +194,7 @@ export function laudoDoSisreg(s: DadosSisreg, ctx: Contexto): Laudo {
   const todos = [s, ...(ctx.extras ?? [])].flatMap((x) => (x.procedimentos ?? []).filter((y) => y.sigtap && !y.cancelado));
   const vistos = new Set<string>();
   const unicos = todos.filter((x) => (vistos.has(x.sigtap) ? false : (vistos.add(x.sigtap), true)));
-  const prof = acharProfissional(profs, s.medico?.crm, s.medico?.cpf);
+  const prof = acharProfissional(profs, s.medico?.crm, s.medico?.cpf) ?? acharProfissionalPorNome(profs, s.medico?.nome);
   const profExec = acharProfissionalPorNome(profs, s.executante?.profissional);
   const sexoS = t(p.sexo).toUpperCase();
   const sexo = sexoS.startsWith("F") ? "F" : sexoS.startsWith("M") ? "M" : sexoS.startsWith("I") ? "I" : "";
