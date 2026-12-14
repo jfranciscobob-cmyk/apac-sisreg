@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "./api";
 import { useApp, TrocarSenha } from "./App";
-import { RACAS, MOTIVOS_SAIDA, numeroComDv } from "../shared/laudo";
+import { RACAS, MOTIVOS_SAIDA, numeroComDv, dvApac } from "../shared/laudo";
 import { esquecerModelo } from "./pdf";
 
 export function Configuracoes() {
@@ -203,6 +203,24 @@ function Parametros() {
 function Faixas({ admin }: { admin: boolean }) {
   const { cad, recarregarCad, aviso } = useApp();
   const [f, setF] = useState({ descricao: "", inicio: "", fim: "" });
+  const [cola, setCola] = useState("");
+  const deduzir = () => {
+    const bases: string[] = []; let dvErro = 0;
+    for (const ped of cola.split(/[\s,;]+/)) {
+      const d = ped.replace(/\D/g, "");
+      if (d.length < 12) continue;
+      const b = d.slice(0, 12); bases.push(b);
+      if (d.length >= 13 && dvApac(b) !== d.slice(12, 13)) dvErro++;
+    }
+    if (!bases.length) { aviso("Não encontrei números de APAC na lista colada.", true); return; }
+    const uniq = [...new Set(bases)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const ini = uniq[0], fim = uniq[uniq.length - 1];
+    const seq = Number(BigInt(fim) - BigInt(ini)) + 1 === uniq.length;
+    setF((v) => ({ ...v, inicio: ini, fim }));
+    aviso(`${uniq.length} número(s): de ${numeroComDv(ini)} a ${numeroComDv(fim)}`
+      + (seq ? "" : " · ATENÇÃO: não são sequenciais (há buracos) — confira")
+      + (dvErro ? ` · ${dvErro} com dígito verificador divergente` : ""), !seq || dvErro > 0);
+  };
   return (
     <section className="painel">
       <h2>Faixas de numeração APAC</h2>
@@ -211,15 +229,22 @@ function Faixas({ admin }: { admin: boolean }) {
         {cad.faixas.map((x) => <tr key={x.id}><td>{x.descricao}</td><td>{numeroComDv(x.inicio)}</td><td>{numeroComDv(x.fim)}</td><td>{Number(x.restantes) > 0 ? numeroComDv(x.proximo) : "—"}</td><td>{x.restantes}</td>
           <td>{admin ? <input type="checkbox" checked={x.ativa} onChange={async () => { await api("faixa-salvar", { ...x, ativa: !x.ativa }); recarregarCad(); }} /> : x.ativa ? "sim" : "não"}</td></tr>)}
       </tbody></table>
-      {admin && <form className="linha-form" onSubmit={async (e) => {
-        e.preventDefault();
-        try { await api("faixa-salvar", f); await recarregarCad(); setF({ descricao: "", inicio: "", fim: "" }); aviso("Faixa cadastrada."); } catch (x) { aviso((x as Error).message, true); }
-      }}>
-        <input placeholder="Descrição (ex.: SES/MS 2027)" value={f.descricao} onChange={(e) => setF({ ...f, descricao: e.target.value })} required />
-        <input placeholder="Primeiro número" value={f.inicio} onChange={(e) => setF({ ...f, inicio: e.target.value.replace(/\D/g, "").slice(0, 13) })} required />
-        <input placeholder="Último número" value={f.fim} onChange={(e) => setF({ ...f, fim: e.target.value.replace(/\D/g, "").slice(0, 13) })} required />
-        <button className="primario">Cadastrar faixa</button>
-      </form>}
+      {admin && <>
+        <p className="mudo" style={{ marginBottom: 2 }}>Pode <b>colar a lista inteira</b> de números (um por linha, como vem da SES) e clicar em "Deduzir" — o sistema acha o primeiro e o último e confere os dígitos verificadores:</p>
+        <div className="linha-form">
+          <textarea rows={3} placeholder={"Cole aqui os números, ex.:\n502670023951-7\n502670023952-8\n..."} value={cola} onChange={(e) => setCola(e.target.value)} style={{ flex: 1, fontFamily: "monospace", fontSize: 12 }} />
+          <button type="button" onClick={deduzir} disabled={!cola.trim()}>Deduzir início/fim</button>
+        </div>
+        <form className="linha-form" onSubmit={async (e) => {
+          e.preventDefault();
+          try { await api("faixa-salvar", f); await recarregarCad(); setF({ descricao: "", inicio: "", fim: "" }); setCola(""); aviso("Faixa cadastrada."); } catch (x) { aviso((x as Error).message, true); }
+        }}>
+          <input placeholder="Descrição (ex.: SES/MS 2027)" value={f.descricao} onChange={(e) => setF({ ...f, descricao: e.target.value })} required />
+          <input placeholder="Primeiro número" value={f.inicio} onChange={(e) => setF({ ...f, inicio: e.target.value.replace(/\D/g, "").slice(0, 13) })} required />
+          <input placeholder="Último número" value={f.fim} onChange={(e) => setF({ ...f, fim: e.target.value.replace(/\D/g, "").slice(0, 13) })} required />
+          <button className="primario">Cadastrar faixa</button>
+        </form>
+      </>}
     </section>
   );
 }
