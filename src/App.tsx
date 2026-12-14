@@ -190,12 +190,13 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
   const [proc, setProc] = useState("");
   const [medico, setMedico] = useState("");
   const [exec, setExec] = useState("");
+  const [statusSel, setStatusSel] = useState("");
   const [filtros, setFiltros] = useState<Filtros | null>(null);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [aberta, setAberta] = useState<number | null>(null);
   const [lote, setLote] = useState(false);
 
-  const status = modo === "revisar" ? "a_revisar" : modo === "autorizar" ? "pronta" : modo === "autorizadas" ? "autorizada" : "";
+  const status = modo === "revisar" ? "a_revisar" : modo === "autorizar" ? "pronta" : modo === "autorizadas" ? "autorizada" : statusSel;
   const carregar = useCallback(async () => {
     setCarregando(true);
     try {
@@ -233,6 +234,12 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
         <h2>{({ revisar: "Revisar laudos gerados do SISREG", autorizar: "Laudos prontos para o médico autorizar", autorizadas: "APACs autorizadas", todas: "Buscar em todas as APACs" })[modo]}</h2>
         <input placeholder="Nome, CNS, código SISREG ou nº APAC" value={busca} onChange={(e) => setBusca(e.target.value)} />
         <label className="inline">Mês do agendamento <input type="month" value={mes} onChange={(e) => setMes(e.target.value)} /></label>
+        {modo === "todas" && (
+          <select value={statusSel} onChange={(e) => setStatusSel(e.target.value)} title="Status">
+            <option value="">Todos os status</option>
+            {Object.entries(STATUS_NOME).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        )}
         {filtros && (
           <>
             <select value={proc} onChange={(e) => setProc(e.target.value)} title="Procedimento">
@@ -247,7 +254,7 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
               <option value="">Todos os executantes</option>
               {filtros.executantes.map((x) => <option key={x.cnes} value={x.cnes}>{x.nome ?? x.cnes} ({x.n})</option>)}
             </select>
-            {(proc || medico || exec) && <button className="link" onClick={() => { setProc(""); setMedico(""); setExec(""); }}>limpar filtros</button>}
+            {(proc || medico || exec || statusSel) && <button className="link" onClick={() => { setProc(""); setMedico(""); setExec(""); setStatusSel(""); }}>limpar filtros</button>}
           </>
         )}
         {modo !== "autorizadas" && modo !== "todas" && (
