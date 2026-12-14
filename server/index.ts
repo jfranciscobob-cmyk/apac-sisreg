@@ -113,8 +113,8 @@ async function sincronizar(origem: string, usuarioId: number | null) {
       proc: s.procedimentos?.find((p) => codigos.includes(p.sigtap))?.sigtap ?? s.procedimentos?.[0]?.sigtap ?? null,
       data: s.data_marcacao ?? null, exec: s.executante?.nome ?? null, situacao: s.situacao ?? null,
     }));
-    for (let i = 0; i < linhas.length; i += 300) {
-      const lote = JSON.stringify(linhas.slice(i, i + 300));
+    for (let i = 0; i < linhas.length; i += 1000) {
+      const lote = JSON.stringify(linhas.slice(i, i + 1000));
       // 1) novas (não cria APAC de agendamento já cancelado)
       const n = await sql`WITH x AS (SELECT * FROM jsonb_to_recordset(${lote}::jsonb)
             AS t(codigo text, dados jsonb, cancelada boolean, nome text, cns text, proc text, data date, exec text, situacao text))

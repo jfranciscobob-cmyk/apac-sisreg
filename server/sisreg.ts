@@ -73,11 +73,12 @@ async function consultar(corpo: unknown) {
 /** Busca as marcações dos procedimentos configurados a partir de uma data e agrupa por solicitação. */
 export async function buscarAgendamentos(codigos: string[], desde: string, municipios: (ufs: string[]) => Promise<Record<string, string>>, limiteDocs = 20000): Promise<DadosSisreg[]> {
   if (!codigos.length) return [];
+  const PAGINA = 4000; // páginas maiores = menos idas ao SISREG (ES permite até max_result_window, padrão 10000)
   const docs: Record<string, unknown>[] = [];
   let cursor: unknown[] | null = null;
   while (docs.length < limiteDocs) {
     const corpo: Record<string, unknown> = {
-      size: 1000,
+      size: PAGINA,
       _source: CAMPOS,
       query: { bool: { filter: [
         { terms: { codigo_sigtap_procedimento: codigos } },
@@ -89,7 +90,7 @@ export async function buscarAgendamentos(codigos: string[], desde: string, munic
     const r = await consultar(corpo);
     const hits = r?.hits?.hits ?? [];
     for (const h of hits) docs.push(h._source ?? {});
-    if (hits.length < 1000) break;
+    if (hits.length < PAGINA) break;
     cursor = hits[hits.length - 1].sort;
   }
   const ufs = [...new Set(docs.map((d) => t(d.uf_paciente_residencia).toUpperCase()).filter((u) => /^[A-Z]{2}$/.test(u)))];
