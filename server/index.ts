@@ -274,7 +274,11 @@ async function rota(r: string, req: Req, res: ServerResponse) {
   // --- leitura ---
   if (r === "apacs") {
     exigir(u);
-    const { where, params } = condsApac({ status: q.get("status"), q: q.get("q"), mes: q.get("mes"), proc: q.get("proc"), medico: q.get("medico"), exec: q.get("exec"), sit: q.get("sit") });
+    let { where, params } = condsApac({ status: q.get("status"), q: q.get("q"), mes: q.get("mes"), proc: q.get("proc"), medico: q.get("medico"), exec: q.get("exec"), sit: q.get("sit") });
+    if (q.get("oci")) { // só agendamentos cujo procedimento compõe alguma OCI (fora consulta/teleconsulta)
+      const [cc] = await sql`SELECT array_agg(DISTINCT c) AS cods FROM ocis o, unnest(o.compativeis) c WHERE o.ativo AND c NOT IN ('0301010072','0301010307','0301010048','0301010315')` as unknown as { cods: string[] | null }[];
+      params.push(cc?.cods ?? []); where = (where ? where + " AND " : "WHERE ") + `procedimento = ANY($${params.length})`;
+    }
     const linhas = await sql.query(`SELECT ${LIST_COLS} FROM apacs ${where} ORDER BY data_marcacao NULLS LAST, id LIMIT ${LIMITE_LISTA}`, params);
     const contagem = await sql`SELECT status, count(*)::int AS n, count(*) FILTER (WHERE cancelada_sisreg)::int AS canc FROM apacs GROUP BY status`;
     const [tot] = await sql.query(`SELECT count(*)::int AS n FROM apacs ${where}`, params) as unknown as { n: number }[];
@@ -373,7 +377,11 @@ async function rota(r: string, req: Req, res: ServerResponse) {
   // Envia ao médico TODAS as "a revisar" que batem no filtro (só as sem pendência grave), sem depender do teto da tela.
   if (r === "apac-enviar-filtro") {
     const eu = exigir(u, "operador");
-    const { where, params } = condsApac({ status: "a_revisar", q: corpo.q as string, mes: corpo.mes as string, proc: corpo.proc as string, medico: corpo.medico as string, exec: corpo.exec as string, sit: corpo.sit as string });
+    let { where, params } = condsApac({ status: "a_revisar", q: corpo.q as string, mes: corpo.mes as string, proc: corpo.proc as string, medico: corpo.medico as string, exec: corpo.exec as string, sit: corpo.sit as string });
+    if (corpo.oci) {
+      const [cc] = await sql`SELECT array_agg(DISTINCT c) AS cods FROM ocis o, unnest(o.compativeis) c WHERE o.ativo AND c NOT IN ('0301010072','0301010307','0301010048','0301010315')` as unknown as { cods: string[] | null }[];
+      params.push(cc?.cods ?? []); where = (where ? where + " AND " : "WHERE ") + `procedimento = ANY($${params.length})`;
+    }
     const linhas = await sql.query(`SELECT ${LIST_COLS} FROM apacs ${where} ORDER BY id LIMIT 20000`, params) as unknown as LinhaApac[];
     const { ctx: base } = await contexto();
     const validos: number[] = []; let comPendencia = 0;

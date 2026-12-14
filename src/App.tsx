@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, ErroApi, type Apac, type Cadastros, type Filtros, type Usuario } from "./api";
-import { laudoFinal, pendencias, dataBR, conferirNumeroApac, exigeCpf, quintoDigitoExigido, datasProcedimentos, documentoPaciente, type Laudo, type Contexto } from "../shared/laudo";
+import { laudoFinal, pendencias, dataBR, conferirNumeroApac, exigeCpf, quintoDigitoExigido, datasProcedimentos, documentoPaciente, type Laudo, type Contexto, type ConfigOci } from "../shared/laudo";
 import { abrirPdf, gerarLaudos } from "./pdf";
 import { Configuracoes, MinhaConta } from "./Configuracoes";
 import { EditorApac } from "./EditorApac";
@@ -153,6 +153,14 @@ function Principal({ eu, sair, recarregarEu }: { eu: Usuario; sair: () => void; 
 // ------------------------------------------------------------
 export const STATUS_NOME: Record<string, string> = { a_revisar: "A revisar", pronta: "Pronta p/ autorizar", autorizada: "Autorizada", negada: "Negada", cancelada: "Cancelada", agrupada: "Juntada em OCI" };
 
+// consulta/teleconsulta entram em quase toda OCI; não servem para indicar "pode compor OCI"
+const CONSULTAS_OCI = ["0301010072", "0301010307", "0301010048", "0301010315"];
+/** OCIs ativas que têm este procedimento como componente (compatível). */
+export function ocisDoProc(cod: string | null | undefined, ocis: ConfigOci[] = []): ConfigOci[] {
+  if (!cod || CONSULTAS_OCI.includes(cod)) return [];
+  return ocis.filter((o) => o.ativo !== false && (o.compativeis ?? []).includes(cod));
+}
+
 function UltimaBusca() {
   const { cad, eu, aviso, recarregarCad } = useApp();
   const [ocup, setOcup] = useState(false);
@@ -192,6 +200,7 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
   const [exec, setExec] = useState("");
   const [statusSel, setStatusSel] = useState("");
   const [sit, setSit] = useState("");
+  const [soOci, setSoOci] = useState(false);
   const [filtros, setFiltros] = useState<Filtros | null>(null);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [aberta, setAberta] = useState<number | null>(null);
@@ -211,11 +220,12 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
       if (medico) p.medico = medico;
       if (exec) p.exec = exec;
       if (sit) p.sit = sit;
+      if (soOci) p.oci = "1";
       const r = await api<{ apacs: Apac[]; contagem: typeof contagem; total: number }>("apacs", undefined, p);
       setItens(r.apacs); setContagem(r.contagem); setTotal(r.total ?? r.apacs.length); setSel(new Set()); setTudoFiltrado(false);
     } catch (e) { aviso((e as Error).message, true); }
     setCarregando(false);
-  }, [status, busca, mes, proc, medico, exec, sit, aviso]);
+  }, [status, busca, mes, proc, medico, exec, sit, soOci, aviso]);
   useEffect(() => { const t = setTimeout(carregar, busca ? 400 : 0); return () => clearTimeout(t); }, [carregar, busca]);
   useEffect(() => { const f = () => carregar(); window.addEventListener("apac-recarregar", f); return () => window.removeEventListener("apac-recarregar", f); }, [carregar]);
   useEffect(() => { api<Filtros>("apacs-filtros", undefined, status ? { status } : {}).then(setFiltros).catch(() => {}); }, [status, itens.length]);
@@ -245,6 +255,7 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
           <option value="agendada">Agendada / não executada</option>
           <option value="cancelada">Cancelada no SISREG</option>
         </select>
+        <label className="inline" title="Só agendamentos cujo procedimento compõe alguma OCI cadastrada"><input type="checkbox" checked={soOci} onChange={(e) => setSoOci(e.target.checked)} /> compõem OCI</label>
         {modo === "todas" && (
           <select value={statusSel} onChange={(e) => setStatusSel(e.target.value)} title="Status">
             <option value="">Todos os status</option>
@@ -265,7 +276,7 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
               <option value="">Todos os executantes</option>
               {filtros.executantes.map((x) => <option key={x.cnes} value={x.cnes}>{x.nome ?? x.cnes} ({x.n})</option>)}
             </select>
-            {(proc || medico || exec || statusSel || sit) && <button className="link" onClick={() => { setProc(""); setMedico(""); setExec(""); setStatusSel(""); setSit(""); }}>limpar filtros</button>}
+            {(proc || medico || exec || statusSel || sit || soOci) && <button className="link" onClick={() => { setProc(""); setMedico(""); setExec(""); setStatusSel(""); setSit(""); setSoOci(false); }}>limpar filtros</button>}
           </>
         )}
         {modo !== "autorizadas" && modo !== "todas" && (
@@ -284,7 +295,7 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
         {modo === "revisar" && <button disabled={!selecionadas.length && !tudoFiltrado} onClick={async () => {
           if (tudoFiltrado) {
             if (!confirm(`Enviar ao médico todas as ${total} "a revisar" que batem no filtro (as que tiverem pendência ficam de fora)?`)) return;
-            const r = await api<{ enviadas: number; com_pendencia: number; total: number }>("apac-enviar-filtro", { mes, proc, medico, exec, sit, q: busca });
+            const r = await api<{ enviadas: number; com_pendencia: number; total: number }>("apac-enviar-filtro", { mes, proc, medico, exec, sit, q: busca, oci: soOci ? "1" : "" });
             aviso(`${r.enviadas} laudo(s) enviados ao médico${r.com_pendencia ? ` · ${r.com_pendencia} com pendência ficaram de fora` : ""}.`); carregar();
             return;
           }
@@ -313,7 +324,8 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
                   <td><input type="checkbox" checked={sel.has(a.id)} onChange={() => { const s = new Set(sel); s.has(a.id) ? s.delete(a.id) : s.add(a.id); setSel(s); }} /></td>
                   <td>{dataBR(a.data_marcacao)}{a.sisreg.hora_marcacao ? <div className="mudo">{a.sisreg.hora_marcacao}</div> : null}</td>
                   <td><button className="link forte" onClick={() => setAberta(a.id)}>{l.paciente_nome || "(sem nome)"}</button><div className="mudo">{(() => { const d = documentoPaciente(l, cpfObrigatorioDe(a, l, cad)); return `${d.tipo.toUpperCase()} ${d.numero || "—"}`; })()}</div></td>
-                  <td>{a.tipo === "oci" ? <span className="selo-oci">OCI</span> : null}{l.proc_codigo || "—"}<div className="mudo">{l.proc_nome || (a.tipo === "oci" ? "escolha a OCI" : "")}{l.secundarios.length ? ` + ${l.secundarios.length} secundário(s)` : ""}</div></td>
+                  <td>{a.tipo === "oci" ? <span className="selo-oci">OCI</span> : null}{l.proc_codigo || "—"}<div className="mudo">{l.proc_nome || (a.tipo === "oci" ? "escolha a OCI" : "")}{l.secundarios.length ? ` + ${l.secundarios.length} secundário(s)` : ""}</div>
+                    {a.tipo !== "oci" && (() => { const os = ocisDoProc(l.proc_codigo, cad.ocis); return os.length ? <div className="dica-oci" title={os.map((o) => `${o.codigo} ${o.nome}`).join("\n")}>pode compor OCI: {os.map((o) => o.nome).join(" · ")}</div> : null; })()}</td>
                   <td>{l.executante_nome}</td>
                   <td>{a.codigo_solicitacao}</td>
                   {modo === "autorizadas" || modo === "todas" ? <td>{a.numero_apac ?? "—"}</td> : null}

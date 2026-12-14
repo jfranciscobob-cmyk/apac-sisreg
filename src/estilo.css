@@ -95,3 +95,5 @@ h3 { font-size: 14px; color: #1e4f8a; margin: 14px 0 6px; }
 .passos { margin: 6px 0 10px; padding-left: 20px; font-size: 13px; }
 .passos li { margin: 6px 0; }
 a.bookmarklet { display: inline-block; background: #1e4f8a; color: #fff; padding: 4px 10px; border-radius: 5px; text-decoration: none; cursor: grab; font-weight: 600; }
+
+.dica-oci { color: #5b21b6; background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 6px; padding: 1px 6px; margin-top: 3px; font-size: 11px; display: inline-block; }
