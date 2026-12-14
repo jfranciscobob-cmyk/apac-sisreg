@@ -263,6 +263,16 @@ async function rota(r: string, req: Req, res: ServerResponse) {
     if (medico) { params.push(medico); conds.push(`sisreg->'medico'->>'nome' = $${params.length}`); }
     const exec = q.get("exec");
     if (exec) { params.push(exec); conds.push(`sisreg->'executante'->>'cnes' = $${params.length}`); }
+    const sit = q.get("sit"); // situação no SISREG: executada | falta | agendada | cancelada
+    if (sit) {
+      const P = `coalesce(execucao, sisreg->'procedimentos', '[]'::jsonb)`;
+      const temExec = `${P} @> '[{"executado":true}]'::jsonb`;
+      const temFalta = `${P} @> '[{"falta":true}]'::jsonb`;
+      if (sit === "executada") conds.push(temExec);
+      else if (sit === "falta") conds.push(`cancelada_sisreg = false AND NOT (${temExec}) AND ${temFalta}`);
+      else if (sit === "cancelada") conds.push(`cancelada_sisreg = true`);
+      else if (sit === "agendada") conds.push(`cancelada_sisreg = false AND NOT (${temExec}) AND NOT (${temFalta})`);
+    }
     const where = conds.length ? "WHERE " + conds.join(" AND ") : "";
     const linhas = await sql.query(`SELECT ${LIST_COLS} FROM apacs ${where} ORDER BY data_marcacao NULLS LAST, id LIMIT 800`, params);
     const contagem = await sql`SELECT status, count(*)::int AS n, count(*) FILTER (WHERE cancelada_sisreg)::int AS canc FROM apacs GROUP BY status`;

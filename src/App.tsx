@@ -191,6 +191,7 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
   const [medico, setMedico] = useState("");
   const [exec, setExec] = useState("");
   const [statusSel, setStatusSel] = useState("");
+  const [sit, setSit] = useState("");
   const [filtros, setFiltros] = useState<Filtros | null>(null);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [aberta, setAberta] = useState<number | null>(null);
@@ -207,11 +208,12 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
       if (proc) p.proc = proc;
       if (medico) p.medico = medico;
       if (exec) p.exec = exec;
+      if (sit) p.sit = sit;
       const r = await api<{ apacs: Apac[]; contagem: typeof contagem }>("apacs", undefined, p);
       setItens(r.apacs); setContagem(r.contagem); setSel(new Set());
     } catch (e) { aviso((e as Error).message, true); }
     setCarregando(false);
-  }, [status, busca, mes, proc, medico, exec, aviso]);
+  }, [status, busca, mes, proc, medico, exec, sit, aviso]);
   useEffect(() => { const t = setTimeout(carregar, busca ? 400 : 0); return () => clearTimeout(t); }, [carregar, busca]);
   useEffect(() => { const f = () => carregar(); window.addEventListener("apac-recarregar", f); return () => window.removeEventListener("apac-recarregar", f); }, [carregar]);
   useEffect(() => { api<Filtros>("apacs-filtros", undefined, status ? { status } : {}).then(setFiltros).catch(() => {}); }, [status, itens.length]);
@@ -234,6 +236,13 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
         <h2>{({ revisar: "Revisar laudos gerados do SISREG", autorizar: "Laudos prontos para o médico autorizar", autorizadas: "APACs autorizadas", todas: "Buscar em todas as APACs" })[modo]}</h2>
         <input placeholder="Nome, CNS, código SISREG ou nº APAC" value={busca} onChange={(e) => setBusca(e.target.value)} />
         <label className="inline">Mês do agendamento <input type="month" value={mes} onChange={(e) => setMes(e.target.value)} /></label>
+        <select value={sit} onChange={(e) => setSit(e.target.value)} title="Situação no SISREG">
+          <option value="">Todas as situações</option>
+          <option value="executada">Executada (compareceu)</option>
+          <option value="falta">Faltou</option>
+          <option value="agendada">Agendada / não executada</option>
+          <option value="cancelada">Cancelada no SISREG</option>
+        </select>
         {modo === "todas" && (
           <select value={statusSel} onChange={(e) => setStatusSel(e.target.value)} title="Status">
             <option value="">Todos os status</option>
@@ -254,7 +263,7 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
               <option value="">Todos os executantes</option>
               {filtros.executantes.map((x) => <option key={x.cnes} value={x.cnes}>{x.nome ?? x.cnes} ({x.n})</option>)}
             </select>
-            {(proc || medico || exec || statusSel) && <button className="link" onClick={() => { setProc(""); setMedico(""); setExec(""); setStatusSel(""); }}>limpar filtros</button>}
+            {(proc || medico || exec || statusSel || sit) && <button className="link" onClick={() => { setProc(""); setMedico(""); setExec(""); setStatusSel(""); setSit(""); }}>limpar filtros</button>}
           </>
         )}
         {modo !== "autorizadas" && modo !== "todas" && (
