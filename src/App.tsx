@@ -196,6 +196,8 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [aberta, setAberta] = useState<number | null>(null);
   const [lote, setLote] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [tudoFiltrado, setTudoFiltrado] = useState(false);
 
   const status = modo === "revisar" ? "a_revisar" : modo === "autorizar" ? "pronta" : modo === "autorizadas" ? "autorizada" : statusSel;
   const carregar = useCallback(async () => {
@@ -209,8 +211,8 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
       if (medico) p.medico = medico;
       if (exec) p.exec = exec;
       if (sit) p.sit = sit;
-      const r = await api<{ apacs: Apac[]; contagem: typeof contagem }>("apacs", undefined, p);
-      setItens(r.apacs); setContagem(r.contagem); setSel(new Set());
+      const r = await api<{ apacs: Apac[]; contagem: typeof contagem; total: number }>("apacs", undefined, p);
+      setItens(r.apacs); setContagem(r.contagem); setTotal(r.total ?? r.apacs.length); setSel(new Set()); setTudoFiltrado(false);
     } catch (e) { aviso((e as Error).message, true); }
     setCarregando(false);
   }, [status, busca, mes, proc, medico, exec, sit, aviso]);
@@ -273,14 +275,25 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
         )}
       </div>
       <div className="acoes">
-        <span className="mudo">{selecionadas.length} selecionada(s) de {visiveis.length}</span>
-        {modo === "revisar" && <button disabled={!selecionadas.length} onClick={async () => {
+        <span className="mudo">{tudoFiltrado ? `todas as ${total} que batem no filtro` : `${selecionadas.length} selecionada(s) de ${visiveis.length}`}</span>
+        {modo === "revisar" && total > visiveis.length && (
+          tudoFiltrado
+            ? <button className="link" onClick={() => { setTudoFiltrado(false); setSel(new Set()); }}>limpar seleção</button>
+            : todasMarcadas && <button className="link" onClick={() => setTudoFiltrado(true)}>Selecionar todas as {total} que batem no filtro</button>
+        )}
+        {modo === "revisar" && <button disabled={!selecionadas.length && !tudoFiltrado} onClick={async () => {
+          if (tudoFiltrado) {
+            if (!confirm(`Enviar ao médico todas as ${total} "a revisar" que batem no filtro (as que tiverem pendência ficam de fora)?`)) return;
+            const r = await api<{ enviadas: number; com_pendencia: number; total: number }>("apac-enviar-filtro", { mes, proc, medico, exec, sit, q: busca });
+            aviso(`${r.enviadas} laudo(s) enviados ao médico${r.com_pendencia ? ` · ${r.com_pendencia} com pendência ficaram de fora` : ""}.`); carregar();
+            return;
+          }
           const ok = selecionadas.filter((x) => !x.p.some((p) => p.grave));
           if (ok.length < selecionadas.length) aviso(`${selecionadas.length - ok.length} com pendência ficaram de fora — corrija antes.`, true);
           if (!ok.length) return;
           const r = await api<{ alteradas: number }>("apac-status", { ids: ok.map((x) => x.a.id), status: "pronta" });
           aviso(`${r.alteradas} laudo(s) enviados para o médico autorizar.`); carregar();
-        }}>Enviar selecionadas para o médico</button>}
+        }}>Enviar {tudoFiltrado ? "todas" : "selecionadas"} para o médico</button>}
         {modo === "autorizar" && eu.papel !== "operador" && <button className="primario" disabled={!selecionadas.length} onClick={() => setLote(true)}>Autorizar selecionadas…</button>}
         <button disabled={!selecionadas.length} onClick={() => imprimir(selecionadas.map((x) => x.a), cad, aviso)}>Imprimir laudos (PDF)</button>
         {modo === "autorizadas" && <button disabled={!visiveis.length} onClick={() => baixarPlanilha(visiveis.map((x) => ({ a: x.a, l: x.l })))}>Baixar planilha (CSV)</button>}

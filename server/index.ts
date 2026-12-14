@@ -189,6 +189,36 @@ const LIST_COLS = `id, codigo_solicitacao, tipo, oci_codigo, agrupadas, agrupada
   cancelada_sisreg, numero_apac, autorizador_nome, autorizador_cns, orgao_emissor, data_autorizacao, validade_inicio, validade_fim,
   motivo_negativa, atualizado_em, sisreg_lido_em`;
 
+const LIMITE_LISTA = 2000; // máximo de linhas trazidas por vez para a tela
+
+/** Monta o WHERE da listagem de APACs a partir dos filtros (mesma lógica em /apacs e no envio em massa). */
+function condsApac(f: { status?: string | null; q?: string | null; mes?: string | null; proc?: string | null; medico?: string | null; exec?: string | null; sit?: string | null }) {
+  const conds: string[] = []; const params: unknown[] = [];
+  if (f.status) { params.push(String(f.status).split(",")); conds.push(`status = ANY($${params.length})`); }
+  if (f.mes) { params.push(f.mes + "-01"); conds.push(`data_marcacao >= $${params.length}::date AND data_marcacao < ($${params.length}::date + interval '1 month')`); }
+  const busca = (f.q ?? "").trim();
+  if (busca) {
+    const d = busca.replace(/\D/g, "");
+    params.push(`%${busca.toUpperCase()}%`);
+    const iNome = params.length;
+    if (d.length >= 6) { params.push(d); conds.push(`(upper(paciente_nome) LIKE $${iNome} OR codigo_solicitacao = $${params.length} OR paciente_cns = $${params.length} OR numero_apac = $${params.length})`); }
+    else conds.push(`upper(paciente_nome) LIKE $${iNome}`);
+  }
+  if (f.proc) { params.push(f.proc); conds.push(`procedimento = $${params.length}`); }
+  if (f.medico) { params.push(f.medico); conds.push(`sisreg->'medico'->>'nome' = $${params.length}`); }
+  if (f.exec) { params.push(f.exec); conds.push(`sisreg->'executante'->>'cnes' = $${params.length}`); }
+  if (f.sit) {
+    const P = `coalesce(execucao, sisreg->'procedimentos', '[]'::jsonb)`;
+    const temExec = `${P} @> '[{"executado":true}]'::jsonb`;
+    const temFalta = `${P} @> '[{"falta":true}]'::jsonb`;
+    if (f.sit === "executada") conds.push(temExec);
+    else if (f.sit === "falta") conds.push(`cancelada_sisreg = false AND NOT (${temExec}) AND ${temFalta}`);
+    else if (f.sit === "cancelada") conds.push(`cancelada_sisreg = true`);
+    else if (f.sit === "agendada") conds.push(`cancelada_sisreg = false AND NOT (${temExec}) AND NOT (${temFalta})`);
+  }
+  return { where: conds.length ? "WHERE " + conds.join(" AND ") : "", params };
+}
+
 async function rota(r: string, req: Req, res: ServerResponse) {
   const metodo = req.method ?? "GET";
   const corpo = metodo === "POST" ? await lerCorpo(req) : {};
@@ -244,39 +274,11 @@ async function rota(r: string, req: Req, res: ServerResponse) {
   // --- leitura ---
   if (r === "apacs") {
     exigir(u);
-    const status = q.get("status");
-    const busca = (q.get("q") ?? "").trim();
-    const mes = q.get("mes"); // AAAA-MM (data da marcação)
-    const conds: string[] = []; const params: unknown[] = [];
-    if (status) { params.push(status.split(",")); conds.push(`status = ANY($${params.length})`); }
-    if (mes) { params.push(mes + "-01"); conds.push(`data_marcacao >= $${params.length}::date AND data_marcacao < ($${params.length}::date + interval '1 month')`); }
-    if (busca) {
-      const d = busca.replace(/\D/g, "");
-      params.push(`%${busca.toUpperCase()}%`);
-      const iNome = params.length;
-      if (d.length >= 6) { params.push(d); conds.push(`(upper(paciente_nome) LIKE $${iNome} OR codigo_solicitacao = $${params.length} OR paciente_cns = $${params.length} OR numero_apac = $${params.length})`); }
-      else conds.push(`upper(paciente_nome) LIKE $${iNome}`);
-    }
-    const proc = q.get("proc");
-    if (proc) { params.push(proc); conds.push(`procedimento = $${params.length}`); }
-    const medico = q.get("medico");
-    if (medico) { params.push(medico); conds.push(`sisreg->'medico'->>'nome' = $${params.length}`); }
-    const exec = q.get("exec");
-    if (exec) { params.push(exec); conds.push(`sisreg->'executante'->>'cnes' = $${params.length}`); }
-    const sit = q.get("sit"); // situação no SISREG: executada | falta | agendada | cancelada
-    if (sit) {
-      const P = `coalesce(execucao, sisreg->'procedimentos', '[]'::jsonb)`;
-      const temExec = `${P} @> '[{"executado":true}]'::jsonb`;
-      const temFalta = `${P} @> '[{"falta":true}]'::jsonb`;
-      if (sit === "executada") conds.push(temExec);
-      else if (sit === "falta") conds.push(`cancelada_sisreg = false AND NOT (${temExec}) AND ${temFalta}`);
-      else if (sit === "cancelada") conds.push(`cancelada_sisreg = true`);
-      else if (sit === "agendada") conds.push(`cancelada_sisreg = false AND NOT (${temExec}) AND NOT (${temFalta})`);
-    }
-    const where = conds.length ? "WHERE " + conds.join(" AND ") : "";
-    const linhas = await sql.query(`SELECT ${LIST_COLS} FROM apacs ${where} ORDER BY data_marcacao NULLS LAST, id LIMIT 800`, params);
+    const { where, params } = condsApac({ status: q.get("status"), q: q.get("q"), mes: q.get("mes"), proc: q.get("proc"), medico: q.get("medico"), exec: q.get("exec"), sit: q.get("sit") });
+    const linhas = await sql.query(`SELECT ${LIST_COLS} FROM apacs ${where} ORDER BY data_marcacao NULLS LAST, id LIMIT ${LIMITE_LISTA}`, params);
     const contagem = await sql`SELECT status, count(*)::int AS n, count(*) FILTER (WHERE cancelada_sisreg)::int AS canc FROM apacs GROUP BY status`;
-    return enviar(res, 200, { apacs: linhas, contagem });
+    const [tot] = await sql.query(`SELECT count(*)::int AS n FROM apacs ${where}`, params) as unknown as { n: number }[];
+    return enviar(res, 200, { apacs: linhas, contagem, total: tot?.n ?? linhas.length });
   }
   if (r === "apacs-filtros") {
     exigir(u);
@@ -366,6 +368,25 @@ async function rota(r: string, req: Req, res: ServerResponse) {
     const r2 = await sql`UPDATE apacs SET status = ${para}, atualizado_em = now() WHERE id = ANY(${ids}) AND status IN ('a_revisar','pronta','cancelada') RETURNING id`;
     for (const x of r2) await evento((x as { id: number }).id, eu.id, `status_${para}`, corpo.motivo ? { motivo: corpo.motivo } : null);
     return enviar(res, 200, { alteradas: r2.length });
+  }
+
+  // Envia ao médico TODAS as "a revisar" que batem no filtro (só as sem pendência grave), sem depender do teto da tela.
+  if (r === "apac-enviar-filtro") {
+    const eu = exigir(u, "operador");
+    const { where, params } = condsApac({ status: "a_revisar", q: corpo.q as string, mes: corpo.mes as string, proc: corpo.proc as string, medico: corpo.medico as string, exec: corpo.exec as string, sit: corpo.sit as string });
+    const linhas = await sql.query(`SELECT ${LIST_COLS} FROM apacs ${where} ORDER BY id LIMIT 20000`, params) as unknown as LinhaApac[];
+    const { ctx: base } = await contexto();
+    const validos: number[] = []; let comPendencia = 0;
+    for (const a of linhas) {
+      const { laudo, ctx } = laudoDa(a, base);
+      if (pendencias(laudo, ctx).some((p) => p.grave)) comPendencia++;
+      else validos.push(a.id);
+    }
+    if (validos.length) {
+      await sql`UPDATE apacs SET status = 'pronta', atualizado_em = now() WHERE id = ANY(${validos}) AND status = 'a_revisar'`;
+      await sql`INSERT INTO eventos (apac_id, usuario_id, acao) SELECT unnest(${validos}::bigint[]), ${eu.id}, 'status_pronta'`;
+    }
+    return enviar(res, 200, { enviadas: validos.length, com_pendencia: comPendencia, total: linhas.length });
   }
 
   // --- autorização (médico) ---
