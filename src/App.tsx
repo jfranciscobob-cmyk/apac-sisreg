@@ -196,7 +196,8 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
   const [carregando, setCarregando] = useState(true);
   const [busca, setBusca] = useState("");
   const [mes, setMes] = useState("");
-  const [filtro, setFiltro] = useState<"todas" | "pendencia" | "ok">("todas");
+  const [filtro, setFiltro] = useState<"todas" | "pendencia" | "ok">(modo === "revisar" ? "ok" : "todas");
+  const [contApac, setContApac] = useState<{ ok?: number; ajuste?: number }>({});
   const [proc, setProc] = useState("");
   const [medico, setMedico] = useState("");
   const [exec, setExec] = useState("");
@@ -223,11 +224,12 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
       if (exec) p.exec = exec;
       if (sit) p.sit = sit;
       if (soOci) p.oci = "1";
-      const r = await api<{ apacs: Apac[]; contagem: typeof contagem; total: number }>("apacs", undefined, p);
-      setItens(r.apacs); setContagem(r.contagem); setTotal(r.total ?? r.apacs.length); setSel(new Set()); setTudoFiltrado(false);
+      if ((modo === "revisar" || modo === "autorizar") && filtro !== "todas") p.valido = filtro === "pendencia" ? "ajuste" : "ok";
+      const r = await api<{ apacs: Apac[]; contagem: typeof contagem; total: number; ok?: number; ajuste?: number }>("apacs", undefined, p);
+      setItens(r.apacs); setContagem(r.contagem); setTotal(r.total ?? r.apacs.length); setContApac({ ok: r.ok, ajuste: r.ajuste }); setSel(new Set()); setTudoFiltrado(false);
     } catch (e) { aviso((e as Error).message, true); }
     setCarregando(false);
-  }, [status, busca, mes, proc, medico, exec, sit, soOci, aviso]);
+  }, [status, busca, mes, proc, medico, exec, sit, soOci, filtro, modo, aviso]);
   useEffect(() => { const t = setTimeout(carregar, busca ? 400 : 0); return () => clearTimeout(t); }, [carregar, busca]);
   useEffect(() => { const f = () => carregar(); window.addEventListener("apac-recarregar", f); return () => window.removeEventListener("apac-recarregar", f); }, [carregar]);
   useEffect(() => { api<Filtros>("apacs-filtros", undefined, status ? { status } : {}).then(setFiltros).catch(() => {}); }, [status, itens.length]);
@@ -282,10 +284,13 @@ function Lista({ modo }: { modo: "revisar" | "autorizar" | "autorizadas" | "toda
           </>
         )}
         {modo !== "autorizadas" && modo !== "todas" && (
-          <select value={filtro} onChange={(e) => setFiltro(e.target.value as typeof filtro)}>
-            <option value="todas">Todas</option><option value="pendencia">Com pendência</option><option value="ok">Sem pendência</option>
+          <select value={filtro} onChange={(e) => setFiltro(e.target.value as typeof filtro)} title="Esconde da lista o que está incompleto/inválido; nada é apagado">
+            <option value="ok">Válidas (sem pendência)</option><option value="pendencia">Precisa ajuste (com pendência)</option><option value="todas">Todas</option>
           </select>
         )}
+        {modo === "revisar" && filtro === "ok" && contApac.ajuste ? (
+          <button className="link" title="Ver as que ficaram de fora por pendência" onClick={() => setFiltro("pendencia")}>{contApac.ajuste} precisam de ajuste</button>
+        ) : null}
       </div>
       <div className="acoes">
         <span className="mudo">{tudoFiltrado ? `todas as ${total} que batem no filtro` : `${selecionadas.length} selecionada(s) de ${visiveis.length}`}</span>

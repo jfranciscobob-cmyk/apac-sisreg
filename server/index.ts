@@ -281,8 +281,18 @@ async function rota(r: string, req: Req, res: ServerResponse) {
       const [cc] = await sql`SELECT array_agg(DISTINCT c) AS cods FROM ocis o, unnest(o.compativeis) c WHERE o.ativo AND c NOT IN ('0301010072','0301010307','0301010048','0301010315')` as unknown as { cods: string[] | null }[];
       params.push(cc?.cods ?? []); where = (where ? where + " AND " : "WHERE ") + `procedimento = ANY($${params.length})`;
     }
-    const linhas = await sql.query(`SELECT ${LIST_COLS} FROM apacs ${where} ORDER BY data_marcacao NULLS LAST, id LIMIT ${LIMITE_LISTA}`, params);
     const contagem = await sql`SELECT status, count(*)::int AS n, count(*) FILTER (WHERE cancelada_sisreg)::int AS canc FROM apacs GROUP BY status`;
+    // valido: "ok" = só sem pendência grave; "ajuste" = só com pendência grave; vazio = todas (sem calcular laudo por linha)
+    const valido = q.get("valido");
+    if (valido === "ok" || valido === "ajuste") {
+      const todas = await sql.query(`SELECT ${LIST_COLS} FROM apacs ${where} ORDER BY data_marcacao NULLS LAST, id LIMIT 20000`, params) as unknown as LinhaApac[];
+      const { ctx: base } = await contexto();
+      const comGrave: LinhaApac[] = [], semGrave: LinhaApac[] = [];
+      for (const a of todas) { const { laudo, ctx } = laudoDa(a, base); (pendencias(laudo, ctx).some((p) => p.grave) ? comGrave : semGrave).push(a); }
+      const sel = valido === "ajuste" ? comGrave : semGrave;
+      return enviar(res, 200, { apacs: sel.slice(0, LIMITE_LISTA), contagem, total: sel.length, ok: semGrave.length, ajuste: comGrave.length });
+    }
+    const linhas = await sql.query(`SELECT ${LIST_COLS} FROM apacs ${where} ORDER BY data_marcacao NULLS LAST, id LIMIT ${LIMITE_LISTA}`, params);
     const [tot] = await sql.query(`SELECT count(*)::int AS n FROM apacs ${where}`, params) as unknown as { n: number }[];
     return enviar(res, 200, { apacs: linhas, contagem, total: tot?.n ?? linhas.length });
   }
