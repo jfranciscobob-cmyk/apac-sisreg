@@ -421,7 +421,7 @@ async function rota(r: string, req: Req, res: ServerResponse) {
         if (laudo.solicitante_cns.replace(/\D/g, "") === eu.cns.replace(/\D/g, "")) throw new Error("o CNS do médico solicitante não pode ser igual ao do autorizador");
         const datas = datasProcedimentos(procsExecucao(a), a.data_marcacao ? isoDia(a.data_marcacao) : null);
         const ini = String(corpo.validade_inicio || datas.primeiro || dataAut);
-        const fimV = String(corpo.validade_fim || validadePadrao(ini, meses));
+        const fimV = String(corpo.validade_fim || validadePadrao(ini, a.tipo === "oci" ? 2 : meses)); // OCI: validade fixa de 2 competências
         if (dataAut > ini) throw new Error(`a data da autorização (${dataAut.split("-").reverse().join("/")}) não pode ser depois do início da validade (${ini.split("-").reverse().join("/")}, data do 1º procedimento)`);
         if (laudo.data_solicitacao && laudo.data_solicitacao > ini) throw new Error("a data da solicitação não pode ser depois do início da validade");
         if (laudo.data_solicitacao && dataAut < laudo.data_solicitacao) throw new Error("a data da autorização não pode ser antes da data da solicitação");

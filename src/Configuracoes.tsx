@@ -100,7 +100,7 @@ function Ocis({ admin }: { admin: boolean }) {
         {cad.ocis.map((o) => <tr key={o.codigo} className={o.ativo ? "" : "inativo"}>
           <td>{o.codigo}<div className="mudo">{o.nome}</div></td><td>{o.valor ? `R$ ${String(o.valor).replace(".", ",")}` : "—"}</td>
           <td>{o.gatilhos.join(", ") || "—"}</td>
-          <td className="mudo">{o.exige_consulta ? "consulta obrigatória; " : ""}{o.um_de.length ? `ao menos um de ${o.um_de.join(", ")}; ` : ""}{o.compativeis.length ? `${o.compativeis.length} compatíveis` : "compatíveis não cadastrados"}</td>
+          <td className="mudo">{o.exige_consulta ? "consulta obrigatória; " : ""}{o.um_de.length ? `obrigatórios: ${o.um_de.join(", ")}; ` : ""}{o.compativeis.length ? `${o.compativeis.length} compatíveis` : "compatíveis não cadastrados"}</td>
           <td>{admin && <button className="link" onClick={() => setF({ codigo: o.codigo, nome: o.nome, valor: o.valor ? String(o.valor) : "", gatilhos: o.gatilhos.join(", "),
             compativeis: o.compativeis.join(", "), um_de: o.um_de.join(", "), exige_consulta: o.exige_consulta, cbo_principal: o.cbo_principal ?? "", ativo: o.ativo, observacao: o.observacao ?? "" })}>editar</button>}</td>
         </tr>)}
@@ -115,7 +115,7 @@ function Ocis({ admin }: { admin: boolean }) {
         <label>CBO do médico da avaliação diagnóstica<input value={f.cbo_principal} onChange={(e) => setF({ ...f, cbo_principal: e.target.value.replace(/\D/g, "").slice(0, 6) })} /></label>
         <label className="cheio">Gatilhos (códigos SIGTAP agendados no SISREG)<input value={f.gatilhos} onChange={(e) => setF({ ...f, gatilhos: e.target.value })} placeholder="0204030030, 0205020097" /></label>
         <label className="cheio">Secundários compatíveis (deixe vazio para não conferir)<input value={f.compativeis} onChange={(e) => setF({ ...f, compativeis: e.target.value })} /></label>
-        <label className="cheio">Exige ao menos um destes secundários<input value={f.um_de} onChange={(e) => setF({ ...f, um_de: e.target.value })} /></label>
+        <label className="cheio">Secundários OBRIGATÓRIOS (todos exigidos na APAC)<input value={f.um_de} onChange={(e) => setF({ ...f, um_de: e.target.value })} /></label>
         <label className="cheio">Observação<input value={f.observacao} onChange={(e) => setF({ ...f, observacao: e.target.value })} /></label>
         <label className="inline"><input type="checkbox" checked={f.exige_consulta} onChange={(e) => setF({ ...f, exige_consulta: e.target.checked })} /> exige consulta/teleconsulta especializada</label>
         <label className="inline"><input type="checkbox" checked={f.ativo} onChange={(e) => setF({ ...f, ativo: e.target.checked })} /> ativa</label>

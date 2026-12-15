@@ -326,8 +326,10 @@ export function pendencias(l: Laudo, ctx: Pick<Contexto, "procs" | "ocis" | "tip
       out.push({ campo: "oci", rotulo: "OCI exige a consulta 03.01.01.007-2 ou a teleconsulta 03.01.01.030-7", grave: true });
     if (cods.length < 2 || cods.length - consultas.length < 1)
       out.push({ campo: "oci", rotulo: "OCI exige pelo menos 2 secundários, sendo um diferente da consulta/teleconsulta", grave: true });
-    if (oci?.um_de?.length && !oci.um_de.some((c) => cods.includes(c)))
-      out.push({ campo: "oci", rotulo: `OCI exige ao menos um destes secundários: ${oci.um_de.join(", ")}`, grave: true });
+    if (oci?.um_de?.length) { // secundários OBRIGATÓRIOS da OCI (todos devem estar na APAC, senão glosa)
+      const faltam = oci.um_de.filter((c) => !cods.includes(c));
+      if (faltam.length) out.push({ campo: "oci", rotulo: `Falta(m) o(s) secundário(s) OBRIGATÓRIO(s) da OCI: ${faltam.join(", ")}`, grave: true });
+    }
     if (oci?.compativeis?.length) {
       const fora = cods.filter((c) => c !== CONSULTA_ESPECIALIZADA && c !== TELECONSULTA_ESPECIALIZADA && !oci.compativeis.includes(c));
       if (fora.length) out.push({ campo: "oci", rotulo: `Secundário(s) não compatível(is) com a OCI no cadastro: ${fora.join(", ")}`, grave: true });
