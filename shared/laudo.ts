@@ -56,6 +56,7 @@ export type ConfigProc = {
 };
 export type ConfigOci = {
   codigo: string; nome: string; valor?: string | number | null; gatilhos: string[]; compativeis: string[]; um_de: string[];
+  cids?: string[]; // CID-10 válidos para a OCI (SIGTAP). Usado nas OCIs de oncologia.
   exige_consulta: boolean; cbo_principal?: string | null; ativo: boolean; observacao?: string | null;
 };
 export type Profissional = { id?: number; crm?: string | null; cpf?: string | null; nome: string; cns?: string | null; cbo?: string | null };
@@ -335,6 +336,13 @@ export function pendencias(l: Laudo, ctx: Pick<Contexto, "procs" | "ocis" | "tip
       if (fora.length) out.push({ campo: "oci", rotulo: `Secundário(s) não compatível(is) com a OCI no cadastro: ${fora.join(", ")}`, grave: true });
     }
     if (l.secundarios.some((x) => !x.qtd || x.qtd < 1)) out.push({ campo: "oci", rotulo: "Na OCI não se aceita quantidade zero", grave: true });
+    // Oncologia (subgrupo 09.01): exige data do diagnóstico e CID dentro da lista oficial da OCI
+    if (/^0901/.test(t(ctx.oci_codigo))) {
+      if (!t(l.data_diagnostico)) out.push({ campo: "data_diagnostico", rotulo: "Data do diagnóstico cito/histopatológico obrigatória na oncologia", grave: true });
+      const cid = t(l.cid_principal).replace(/\./g, "").toUpperCase();
+      if (cid && oci?.cids?.length && !oci.cids.some((a) => cid.startsWith(a) || a.startsWith(cid)))
+        out.push({ campo: "cid_principal", rotulo: `CID ${cid} não é válido para esta OCI (válidos: ${oci.cids.join(", ")})`, grave: true });
+    }
   }
   if (!l.observacoes) out.push({ campo: "observacoes", rotulo: "Sem justificativa", grave: false });
   return out;
